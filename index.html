@@ -19,24 +19,35 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px;padd
 label input{width:150px}
 li{padding:5px 0}ul{list-style:none;padding:0;margin:0}
 .row{display:flex;gap:8px;flex-wrap:wrap}
-</style></head><body><main>
+[hidden]{display:none!important}
+#login{max-width:380px;margin:12vh auto 0;padding:14px}
+#login form{display:grid;gap:10px}
+.phone #s-check{order:-1}.phone h1{order:-2}.phone #s-check h2{font-size:18px}
+@media(min-width:900px){
+main{max-width:1150px;grid-template-columns:2fr 1fr;align-items:start}
+h1{grid-column:1/-1}#s-chart{grid-column:1;grid-row:2/span 2}#s-chart svg{height:440px}
+#s-check{grid-column:2;grid-row:2}#s-set{grid-column:2;grid-row:3}#s-journal{grid-column:1/-1}}
+</style></head><body><div id="login"><section><h1>Gold Desk</h1><p class="dim">Sign in once. Let your browser save the password.</p>
+<form id="form"><input id="user" name="username" autocomplete="username" placeholder="Your name" aria-label="Name" required>
+<input id="key" type="password" name="password" autocomplete="current-password" placeholder="Twelve Data API key" aria-label="API key" required>
+<button>Sign in</button></form></section></div>
+<main id="app" class="phone" hidden>
 <h1>Gold Desk</h1>
-<section><div class="big" id="price">--</div><div class="dim" id="status">Add your API key below to start.</div>
+<section id="s-chart"><div class="big" id="price">--</div><div class="dim" id="status">Add your API key below to start.</div>
 <svg id="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="XAUUSD 15 minute closes"></svg></section>
-<section><h2>Auto checklist</h2><ul id="list"></ul><h2 id="verdict"></h2><div id="plan"></div></section>
-<section><h2>Settings</h2>
-<label>Twelve Data API key<input id="key" type="password" autocomplete="off"></label>
+<section id="s-check"><h2>Auto checklist</h2><ul id="list"></ul><h2 id="verdict"></h2><div id="plan"></div></section>
+<section id="s-set"><h2>Settings</h2>
 <label>Balance (USC)<input id="bal" type="number" value="2000"></label>
 <label>Risk per trade (%)<input id="risk" type="number" value="1" step="0.5"></label>
 <label>USC per $1 move, 1 lot<input id="val" type="number" value="100"></label>
-<button id="go">Save and scan</button></section>
-<section><h2>Trade journal</h2><div class="row"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button><button id="undo">Undo last</button></div><p id="stats"></p></section>
+<div class="row"><button id="go">Save and scan</button><button id="out">Sign out</button></div></section>
+<section id="s-journal"><h2>Trade journal</h2><div class="row"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button><button id="undo">Undo last</button></div><p id="stats"></p></section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-['key','bal','risk','val'].forEach(k=>$(k).value=load(k,$(k).value));
+['user','key','bal','risk','val'].forEach(k=>$(k).value=load(k,$(k).value));
 let busy=false;
 
 function swings(c){
@@ -90,7 +101,7 @@ function draw(c,q,stop){
 }
 async function scan(){
   const key=$('key').value.trim();
-  if(!key||busy)return;
+  if(!key||busy||$('app').hidden)return;
   busy=true;
   try{
     const r=await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=15min&outputsize=200&apikey=${encodeURIComponent(key)}`);
@@ -111,10 +122,13 @@ function journal(){
   const t=load('trades',[]),w=t.filter(x=>x>0).length;
   $('stats').textContent=t.length?`${t.length} trades, ${Math.round(w/t.length*100)}% wins, net ${t.reduce((a,b)=>a+b,0)} USC`:'No trades yet.';
 }
-$('go').onclick=()=>{['key','bal','risk','val'].forEach(k=>store(k,$(k).value));scan()};
+$('go').onclick=()=>{['bal','risk','val'].forEach(k=>store(k,$(k).value));scan()};
 $('add').onclick=()=>{if($('pl').value==='')return;store('trades',[...load('trades',[]),+$('pl').value]);$('pl').value='';journal()};
 $('undo').onclick=()=>{store('trades',load('trades',[]).slice(0,-1));journal()};
 setInterval(()=>{if(!document.hidden)scan()},120000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)scan()});
-journal();scan();
+function show(on){$('app').hidden=!on;$('login').hidden=on;if(on)scan()}
+$('form').onsubmit=e=>{e.preventDefault();store('user',$('user').value);store('key',$('key').value);store('in',true);show(true)};
+$('out').onclick=()=>{store('in',false);store('key','');$('key').value='';show(false)};
+journal();show(load('in',false)||!!load('key',''));
 </script></body></html>
