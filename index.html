@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gold Desk">
+<title>Gold Desk</title>
+<style>
+:root{color-scheme:dark;--line:#fff3;--gold:#f0bd4f;--up:#5fd6a0;--down:#ff7d72;--dim:#bdb49d}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:14px/1.45 system-ui,sans-serif;color:#fbf6e8;background:radial-gradient(circle at 10% 5%,#8a621866,transparent 45%),radial-gradient(circle at 90% 70%,#1d6a6066,transparent 45%),#14130f;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto;padding:14px;display:grid;gap:12px}
+section{background:#ffffff14;border:1px solid var(--line);border-radius:20px;padding:16px;backdrop-filter:blur(18px);min-width:0}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:0 0 8px}
+.big{font-size:34px;font-weight:700;color:var(--gold)}.dim{color:var(--dim);font-size:12px}
+svg{width:100%;height:180px;display:block}
+input,select,button{font:inherit;font-size:16px;color:inherit;background:#0006;border:1px solid var(--line);border-radius:10px;padding:8px;min-width:0}
+button{background:var(--gold);color:#241a02;font-weight:600}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}
+label input{width:150px}
+li{padding:5px 0}ul{list-style:none;padding:0;margin:0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+</style></head><body><main>
+<h1>Gold Desk</h1>
+<section><div class="big" id="price">--</div><div class="dim" id="status">Add your API key below to start.</div>
+<svg id="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="XAUUSD 15 minute closes"></svg></section>
+<section><h2>Auto checklist</h2><ul id="list"></ul><h2 id="verdict"></h2><div id="plan"></div></section>
+<section><h2>Settings</h2>
+<label>Twelve Data API key<input id="key" type="password" autocomplete="off"></label>
+<label>Balance (USC)<input id="bal" type="number" value="2000"></label>
+<label>Risk per trade (%)<input id="risk" type="number" value="1" step="0.5"></label>
+<label>USC per $1 move, 1 lot<input id="val" type="number" value="100"></label>
+<button id="go">Save and scan</button></section>
+<section><h2>Trade journal</h2><div class="row"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button><button id="undo">Undo last</button></div><p id="stats"></p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+['key','bal','risk','val'].forEach(k=>$(k).value=load(k,$(k).value));
+let busy=false;
+
+function swings(c){
+  const s=[];
+  for(let i=3;i<c.length-3;i++){
+    const w=c.slice(i-3,i+4);
+    for(const [type,v,hit] of [['H',c[i].h,c[i].h>=Math.max(...w.map(x=>x.h))],['L',c[i].l,c[i].l<=Math.min(...w.map(x=>x.l))]]){
+      if(!hit)continue;
+      const p=s.at(-1);
+      if(p&&p.type===type){if(type==='H'?v>p.v:v<p.v)s[s.length-1]={i,type,v}}
+      else s.push({i,type,v});
+    }
+  }
+  return s;
+}
+function findQM(c,s){
+  for(let n=s.length-4;n>=0;n--){
+    const [a,b,h,d]=s.slice(n,n+4);
+    const sell=a.type==='H'&&h.v>a.v&&d.v<b.v;
+    const buy=a.type==='L'&&h.v<a.v&&d.v>b.v;
+    if(!sell&&!buy)continue;
+    // skip patterns already broken past the head
+    if(c.slice(d.i+1).some(x=>sell?x.c>h.v:x.c<h.v))continue;
+    return {sell,entry:a.v,head:h.v,target:d.v,from:d.i};
+  }
+}
+function analyse(c){
+  const atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14;
+  const s=swings(c),q=findQM(c,s),last=c.at(-1);
+  const snr=q&&s.filter(p=>p.i<q.from&&Math.abs(p.v-q.entry)<=atr*.5).length>=2;
+  let reject=false,stop=0,lot=0;
+  if(q){
+    reject=q.sell?last.h>=q.entry-atr*.3&&last.c<last.o&&last.c<q.entry
+                 :last.l<=q.entry+atr*.3&&last.c>last.o&&last.c>q.entry;
+    stop=q.sell?q.head+atr*.2:q.head-atr*.2;
+    const per=Math.abs(q.entry-stop)*$('val').value;
+    lot=per>0?Math.floor($('bal').value*$('risk').value/100/per*100+1e-9)/100:0;
+  }
+  const rules=[['Price level is SNR (2+ swing touches)',snr],['Quasimodo pattern formed',!!q],['Last candle rejects the level',reject],['Stop fits your risk (0.01 lot or more)',lot>=.01]];
+  const n=rules.filter(r=>r[1]).length;
+  $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
+  $('verdict').textContent=n===4?(q.sell?'Sell setup':'Buy setup'):`Wait: ${n} of 4 rules met`;
+  $('plan').textContent=q?`${q.sell?'Sell':'Buy'} zone ${q.entry.toFixed(2)}, stop ${stop.toFixed(2)}, first target ${q.target.toFixed(2)}, size ${lot.toFixed(2)} lot`:'No valid pattern on the chart right now.';
+  draw(c,q,stop);
+}
+function draw(c,q,stop){
+  const v=c.slice(-100).map(x=>x.c),all=q?[...v,q.entry,stop]:v;
+  const lo=Math.min(...all)-1,hi=Math.max(...all)+1,y=p=>180-(p-lo)/(hi-lo)*180;
+  const line=(p,col)=>`<line x1="0" x2="600" y1="${y(p)}" y2="${y(p)}" stroke="var(${col})" stroke-dasharray="6 5"/>`;
+  $('chart').innerHTML=(q?line(q.entry,'--gold')+line(stop,'--down'):'')+`<polyline fill="none" stroke="#fbf6e8" stroke-width="2" points="${v.map((p,i)=>i*600/(v.length-1)+','+y(p)).join(' ')}"/>`;
+}
+async function scan(){
+  const key=$('key').value.trim();
+  if(!key||busy)return;
+  busy=true;
+  try{
+    const r=await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=15min&outputsize=200&apikey=${encodeURIComponent(key)}`);
+    const j=await r.json();
+    if(!j.values)throw new Error(j.message||'No data returned');
+    const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
+    $('price').textContent=c.at(-1).c.toFixed(2);
+    $('status').textContent=`15 min candles. Last candle ${c.at(-1).t}, checked ${new Date().toLocaleTimeString()}`;
+    analyse(c.slice(0,-1)); // judge closed candles only
+  }catch(e){
+    $('status').textContent='Could not update: '+e.message;
+    $('verdict').textContent='No signal: data is not current';
+    $('list').innerHTML='';$('plan').textContent='';
+  }
+  busy=false;
+}
+function journal(){
+  const t=load('trades',[]),w=t.filter(x=>x>0).length;
+  $('stats').textContent=t.length?`${t.length} trades, ${Math.round(w/t.length*100)}% wins, net ${t.reduce((a,b)=>a+b,0)} USC`:'No trades yet.';
+}
+$('go').onclick=()=>{['key','bal','risk','val'].forEach(k=>store(k,$(k).value));scan()};
+$('add').onclick=()=>{if($('pl').value==='')return;store('trades',[...load('trades',[]),+$('pl').value]);$('pl').value='';journal()};
+$('undo').onclick=()=>{store('trades',load('trades',[]).slice(0,-1));journal()};
+setInterval(()=>{if(!document.hidden)scan()},120000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)scan()});
+journal();scan();
+</script></body></html>
