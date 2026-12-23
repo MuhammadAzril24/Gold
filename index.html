@@ -8,7 +8,7 @@ body{margin:0;min-height:100vh;font:14px/1.45 system-ui,sans-serif;color:#fbf6e8
 section,nav{background:#ffffff14;border:1px solid var(--line);border-radius:20px;padding:16px;backdrop-filter:blur(18px);min-width:0;margin-bottom:12px}
 main{padding:calc(14px + env(safe-area-inset-top)) 14px calc(90px + env(safe-area-inset-bottom))}
 nav{position:fixed;left:10px;right:10px;bottom:env(safe-area-inset-bottom);display:flex;gap:4px;padding:6px;background:#221f18ee;z-index:2}
-nav a{flex:1;text-align:center;padding:10px 4px;border-radius:14px;color:var(--dim);text-decoration:none}
+nav a{flex:1;font-size:11px;min-width:0;text-align:center;padding:10px 4px;border-radius:14px;color:var(--dim);text-decoration:none}
 nav a.on{background:var(--gold);color:#241a02;font-weight:600}nav b{display:none}
 h2{font-size:16px;margin:0 0 8px}.big{font-size:34px;font-weight:700;color:var(--gold)}.dim{color:var(--dim);font-size:12px}
 svg{width:100%;height:240px;display:block}
@@ -23,7 +23,7 @@ ul{list-style:none;padding:0}
 #login{max-width:380px;margin:12vh auto;padding:14px}#login form{flex-direction:column}
 @media(min-width:900px){
 nav{top:14px;bottom:14px;left:14px;right:auto;width:200px;flex-direction:column;padding:12px}
-nav a{flex:none;text-align:left;padding:12px}nav b{display:block;font-size:20px;padding:8px 12px 16px}
+nav a{flex:none;font-size:14px;text-align:left;padding:12px}nav b{display:block;font-size:20px;padding:8px 12px 16px}
 main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{grid-template-columns:repeat(4,1fr)}}
 .news{background:#0005;border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}.news summary{cursor:pointer}
 </style></head><body>
@@ -32,14 +32,14 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <input id="key" type="password" name="password" autocomplete="current-password" placeholder="Twelve Data API key" aria-label="API key" required>
 <button>Sign in</button></form></section></div>
 <div id="app" hidden>
-<nav><b>Gold Desk</b><a href="#dash">Dashboard</a><a href="#news">News</a><a href="#pnl">Calendar</a><a href="#journal">Journal</a><a href="#set">Settings</a></nav>
+<nav><b>Gold Desk</b><a href="#dash">Dashboard</a><a href="#news">News</a><a href="#signals">Signals</a><a href="#pnl">Calendar</a><a href="#journal">Journal</a><a href="#set">Settings</a></nav>
 <main>
 <div data-page="dash">
 <section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
 <section><h2 id="price">XAUUSD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
-<section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section>
-<section><h2>Signal history</h2><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
+<section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>High impact USD news</h2><p class="dim">The lean is a simple rule on forecast vs previous, not a prediction you can rely on. The market reacts to how the actual figure differs from forecast.</p><div id="news"></div></section></div>
+<div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
 <div data-page="set"><section><h2>Chart</h2><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
@@ -128,7 +128,7 @@ function track(tf){
   store('signals',h.slice(0,50));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, SL ${g.sl.toFixed(2)}, TP ${g.tp.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals',[]).slice(0,20).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, SL ${g.sl.toFixed(2)}, TP ${g.tp.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
@@ -172,7 +172,7 @@ function render(){
   $('cal').innerHTML=h;$('mtotal').textContent=`Month total: ${money(sum(all))} USC`;
 }
 function route(){
-  const p=['news','pnl','journal','set'].includes(location.hash.slice(1))?location.hash.slice(1):'dash';
+  const p=['news','signals','pnl','journal','set'].includes(location.hash.slice(1))?location.hash.slice(1):'dash';
   document.querySelectorAll('[data-page]').forEach(e=>e.hidden=e.dataset.page!==p);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+p));scrollTo(0,0);
 }
