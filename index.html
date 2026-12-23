@@ -31,12 +31,13 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <input id="key" type="password" name="password" autocomplete="current-password" placeholder="Twelve Data API key" aria-label="API key" required>
 <button>Sign in</button></form></section></div>
 <div id="app" hidden>
-<nav><b>Gold Desk</b><a href="#dash">Dashboard</a><a href="#pnl">Calendar</a><a href="#journal">Journal</a><a href="#set">Settings</a></nav>
+<nav><b>Gold Desk</b><a href="#dash">Dashboard</a><a href="#news">News</a><a href="#pnl">Calendar</a><a href="#journal">Journal</a><a href="#set">Settings</a></nav>
 <main>
 <div data-page="dash">
-<section><div class="dim">Balance</div><div class="big" id="balance"></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
+<section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
 <section><h2 id="price">XAUUSD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
+<div data-page="news"><section><h2>High impact USD news</h2><p class="dim">The lean is a simple rule on forecast vs previous, not a prediction you can rely on. The market reacts to how the actual figure differs from forecast.</p><div id="news"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
 <div data-page="set"><section><h2>Chart</h2><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
@@ -125,6 +126,10 @@ async function scan(){
 function render(){
   const t=trades(),w=t.filter(x=>x.pl>0).length;
   $('balance').textContent=money(balance()).toLocaleString()+' USC';
+  const td=day(new Date()),today=sum(t.filter(x=>x.d===td)),start=+$('bal').value+sum(t.filter(x=>x.d<td));
+  const pct=start>0?+(today/start*100).toFixed(2):0;
+  $('daily').textContent=`${pct>0?'+':''}${pct.toFixed(2)}% today`;
+  $('daily').style.color=pct?col(pct):'#9a9a9a';
   $('stats').textContent=t.length?`${t.length} trades, ${Math.round(w/t.length*100)}% wins, net ${money(sum(t))} USC`:'No trades yet.';
   $('log').innerHTML=t.map((x,i)=>`<li>${/^[\d-]+$/.test(x.d)?x.d:''} <b style="color:${col(x.pl)}">${+x.pl} USC</b> <button data-i="${i}" aria-label="Delete trade">×</button></li>`).reverse().join('');
   const Y=month.getFullYear(),M=month.getMonth(),days=new Date(Y,M+1,0).getDate();
@@ -137,7 +142,7 @@ function render(){
   $('cal').innerHTML=h;$('mtotal').textContent=`Month total: ${money(sum(all))} USC`;
 }
 function route(){
-  const p=['pnl','journal','set'].includes(location.hash.slice(1))?location.hash.slice(1):'dash';
+  const p=['news','pnl','journal','set'].includes(location.hash.slice(1))?location.hash.slice(1):'dash';
   document.querySelectorAll('[data-page]').forEach(e=>e.hidden=e.dataset.page!==p);
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+p));scrollTo(0,0);
 }
@@ -150,6 +155,23 @@ $('add').onclick=()=>{if($('pl').value===''||!$('date').value)return;store('trad
 $('log').onclick=e=>{const i=e.target.dataset.i;if(i!==undefined){store('trades',trades().filter((_,n)=>n!=i));render()}};
 $('prev').onclick=()=>{month.setMonth(month.getMonth()-1);render()};
 $('next').onclick=()=>{month.setMonth(month.getMonth()+1);render()};
+function lean(e){
+  const f=parseFloat(e.forecast),p=parseFloat(e.previous);
+  if(!isFinite(f)||!isFinite(p))return ['No lean',0,'There are no comparable figures, as with speeches and statements. Wait for the reaction.'];
+  if(f===p)return ['No lean',0,'Forecast equals previous, so the surprise will decide.'];
+  const inverse=/unemployment|jobless/i.test(e.title),strong=(f>p)!==inverse,side=strong?-1:1;
+  return [strong?'Lean SELL':'Lean BUY',side,`Forecast ${e.forecast} is ${f>p?'higher':'lower'} than previous ${e.previous}, which points to a ${strong?'stronger':'weaker'} US dollar. Gold often moves the opposite way. If the actual comes in ${(side<0)!==inverse?'below':'above'} forecast, this lean can flip. Part of the forecast is usually priced in already.`];
+}
+const esc=t=>String(t??'').replace(/[&<>"]/g,m=>'&#'+m.charCodeAt(0)+';');
+async function news(){
+  try{
+    const r=await fetch('https://raw.githubusercontent.com/MuhammadAzril24/Gold/main/news.json',{cache:'no-store'});
+    if(!r.ok)throw 0;
+    const a=(await r.json()).filter(e=>e.country==='USD'&&e.impact==='High'&&new Date(e.date)>Date.now());
+    $('news').innerHTML=a.map(e=>{const [t,side,why]=lean(e);return `<details style="border-top:1px solid var(--line);padding:10px 0"><summary><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, forecast ${esc(e.forecast)||'-'}, previous ${esc(e.previous)||'-'}</span></summary><p>${esc(why)}</p></details>`}).join('')||'No more high impact USD news in this week\u2019s calendar.';
+  }catch(e){$('news').textContent='Could not load news. Check that the Update news workflow has run.'}
+}
+news();setInterval(news,36e5);
 addEventListener('hashchange',route);
 setInterval(()=>{if(!document.hidden)scan()},120000);
 route();show(!!load('key',''));
