@@ -25,6 +25,7 @@ ul{list-style:none;padding:0}
 nav{top:14px;bottom:14px;left:14px;right:auto;width:200px;flex-direction:column;padding:12px}
 nav a{flex:none;text-align:left;padding:12px}nav b{display:block;font-size:20px;padding:8px 12px 16px}
 main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{grid-template-columns:repeat(4,1fr)}}
+.news{background:#0005;border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}.news summary{cursor:pointer}
 </style></head><body>
 <div id="login"><section><h2>Sign in to Gold Desk</h2><form id="form">
 <input id="user" name="username" autocomplete="username" placeholder="Your name" aria-label="Name" required>
@@ -168,7 +169,7 @@ async function news(){
     const r=await fetch('https://raw.githubusercontent.com/MuhammadAzril24/Gold/main/news.json',{cache:'no-store'});
     if(!r.ok)throw 0;
     const a=(await r.json()).filter(e=>e.country==='USD'&&e.impact==='High'&&new Date(e.date)>Date.now());
-    $('news').innerHTML=a.map(e=>{const [t,side,why]=lean(e);return `<details style="border-top:1px solid var(--line);padding:10px 0"><summary><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, forecast ${esc(e.forecast)||'-'}, previous ${esc(e.previous)||'-'}</span></summary><p>${esc(why)}</p></details>`}).join('')||'No more high impact USD news in this week\u2019s calendar.';
+    $('news').innerHTML=a.map(e=>{const [t,side,why]=lean(e);return `<details class="news"><summary><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, forecast ${esc(e.forecast)||'-'}, previous ${esc(e.previous)||'-'}</span></summary><p>${esc(why)}</p></details>`}).join('')||'No more high impact USD news in this week\u2019s calendar.';
   }catch(e){$('news').textContent='Could not load news. Check that the Update news workflow has run.'}
 }
 news();setInterval(news,36e5);
