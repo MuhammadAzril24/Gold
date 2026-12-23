@@ -1,2 +1,2 @@
-# Gold
+# Jy Trade
 Web App
