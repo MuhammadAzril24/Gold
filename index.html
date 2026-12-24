@@ -47,6 +47,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <label>Candles shown<select id="count"><option>40</option><option selected>80</option><option>150</option></select></label></section>
 <section><h2>Account and risk</h2><label>Starting balance (USC)<input id="bal" type="number" value="2000"></label>
 <label>Risk per trade (%)<input id="risk" type="number" value="1" step="0.5"></label>
+<label>Max stop (pips, 1 pip = $0.10)<input id="pips" type="number" value="100" min="1"></label>
 <label>USC per $1 move, 1 lot<input id="val" type="number" value="100"></label>
 <button id="out">Sign out</button></section></div>
 </main></div>
@@ -54,7 +55,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','val','type','tf','count','etf'];
+const prefs=['user','key','bal','risk','val','type','tf','count','etf','pips'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
@@ -106,29 +107,36 @@ function qm(c,dir){
   }
 }
 const inZone=(x,z,dir)=>dir<0?x.h>=z.level-z.atr*.3&&x.c<z.head:x.l<=z.level+z.atr*.3&&x.c>z.head;
+let zoneNow=null;
 function evaluate(w,d,h4,h1,e){
+  zoneNow=null;
   const W=bias(w),D=bias(d),dir=W===D?W:0,x=e.at(-1),name=v=>v>0?'Bullish':v<0?'Bearish':'Unclear';
   const Z=dir?[['4h',qm(h4,dir)],['1h',qm(h1,dir)]].filter(z=>z[1]):[];
   const hit=Z.find(z=>inZone(x,z[1],dir)),[ztf,z]=hit||Z[0]||[];
-  let ok=false,small=false,sl=0,tp=0,score=0,lot=0;
+  let ok=false,small=false,sl=0,tp=0,score=0,lot=0,used=0;
   if(z){
     const m=qm(e.slice(-120),dir);
     small=!!m&&(m.level-z.level)*dir<=z.atr*.3&&(m.level-z.head)*dir>0&&inZone(x,m,dir);
-    const reject=(x.c-x.o)*dir>0&&(x.c-(small?m.level:z.level))*dir>0;
-    ok=!!(hit||small)&&reject;
     sl=z.head-dir*z.atr*.2;tp=z.target;
+    const max=$('pips').value*.1,near=sl+dir*max,soft=z.level+dir*-z.atr*.3;
+    const edge=dir<0?Math.max(soft,near):Math.min(soft,near);
+    zoneNow={a:edge,b:z.head,dir};
+    const dist=(x.c-sl)*dir;
+    ok=(dir<0?x.h>=edge:x.l<=edge)&&dist>0&&dist<=max&&(x.c-x.o)*dir>0&&(!small||(x.c-m.level)*dir>0);
     const both=Z.length>1&&Math.abs(Z[0][1].level-Z[1][1].level)<=Z[0][1].atr*.5;
     score=[both,z.rejected,z.flipped,small].filter(Boolean).length;
-    const risk=$('risk').value*(.5+.25*score),per=Math.abs(x.c-sl)*$('val').value;
-    lot=per>0?Math.floor(balance()*risk/100/per*100+1e-9)/100:0;
+    const risk=$('risk').value*(.5+.25*score),per=Math.min(Math.abs(x.c-sl),max)*$('val').value;
+    lot=per>0?Math.max(.01,Math.floor(balance()*risk/100/per*100+1e-9)/100):0;
+    used=balance()>0?lot*per/balance()*100:0;
     if((tp-x.c)*dir<Math.abs(x.c-sl))ok=false;
   }
-  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${z.level.toFixed(2)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],['Lot size is 0.01 or more',lot>=.01]];
+  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${z.level.toFixed(2)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],[`Risk ${used.toFixed(1)}% (limit 3%)`,lot>0&&used<=3]];
   const go=rules.every(r=>r[1]);
   $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 4`;
   $('verdict').style.color=go?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  $('plan').innerHTML=z?[['Zone level',z.level],['Stop loss',sl],['Target',tp],[`Lot (confidence ${score+1}/5)`,lot]].map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join(''):'';
+  const tint=dir<0?'#ff4d4255':'#2fd68a55';
+  $('plan').innerHTML=z?`<div style="background:${tint};grid-column:1/-1">${dir<0?'Sell':'Buy'} entry zone<b>${Math.min(zoneNow.a,zoneNow.b).toFixed(2)} - ${Math.max(zoneNow.a,zoneNow.b).toFixed(2)}</b></div>`+[['Quasimodo level',z.level],['Stop loss',sl],['Target',tp],[`Lot (confidence ${score+1}/5)`,lot]].map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join(''):'';
   return go?{id:z.head,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
 }
 function track(tf,g){
@@ -149,10 +157,11 @@ function showHistory(){
 showHistory();
 function draw(){
   const v=candles.slice(-$('count').value);if(!v.length)return;
-  const lo=Math.min(...v.map(x=>x.l)),hi=Math.max(...v.map(x=>x.h)),y=p=>295-(p-lo)/(hi-lo||1)*290,w=600/v.length;
+  const zp=zoneNow?[zoneNow.a,zoneNow.b]:[],lo=Math.min(...v.map(x=>x.l),...zp),hi=Math.max(...v.map(x=>x.h),...zp),y=p=>295-(p-lo)/(hi-lo||1)*290,w=600/v.length;
   $('chart').innerHTML=$('type').value==='line'
    ?`<polyline fill="none" stroke="var(--gold)" stroke-width="2" points="${v.map((x,i)=>(i+.5)*w+','+y(x.c)).join(' ')}"/>`
    :v.map((x,i)=>{const k=x.c>=x.o?'var(--up)':'var(--down)',m=(i+.5)*w;return `<path stroke="${k}" d="M${m} ${y(x.h)}V${y(x.l)}"/><rect fill="${k}" x="${m-w*.35}" width="${w*.7}" y="${y(Math.max(x.o,x.c))}" height="${Math.max(1,Math.abs(y(x.o)-y(x.c)))}"/>`}).join('');
+  if(zoneNow)$('chart').innerHTML=`<rect x="0" width="600" y="${y(Math.max(...zp))}" height="${Math.abs(y(zp[0])-y(zp[1]))}" fill="${zoneNow.dir<0?'#ff4d42':'#2fd68a'}" opacity=".25"/>`+$('chart').innerHTML;
 }
 function clear(msg){$('status').textContent=msg;$('verdict').textContent='No signal: data is not current';$('list').innerHTML=$('plan').innerHTML=''}
 const cache={};
