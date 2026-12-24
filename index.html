@@ -39,10 +39,10 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><h2 id="price">XAUUSD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>High impact USD news</h2><p class="dim">The lean is a simple rule on forecast vs previous, not a prediction you can rely on. The market reacts to how the actual figure differs from forecast.</p><div id="news"></div></section></div>
-<div data-page="signals"><section><h2>Self-tuner</h2><p class="dim">Tests entry settings on past candles. It can fit past noise, so confirm on demo.</p><button id="tune">Test improvements</button> <button id="reset">Reset</button><p id="tuneout"></p></section><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
+<div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
-<div data-page="set"><section><h2>Chart</h2><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
+<div data-page="set"><section><h2>Chart</h2><label>Entry timeframe<select id="etf"><option>15min</option><option>5min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
 <label>Timeframe<select id="tf"><option>5min</option><option selected>15min</option><option>1h</option><option>4h</option></select></label>
 <label>Candles shown<select id="count"><option>40</option><option selected>80</option><option>150</option></select></label></section>
 <section><h2>Account and risk</h2><label>Starting balance (USC)<input id="bal" type="number" value="2000"></label>
@@ -54,7 +54,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','val','type','tf','count'];
+const prefs=['user','key','bal','risk','val','type','tf','count','etf'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
@@ -86,87 +86,67 @@ function findQM(c,s){
   }
 }
 
-function analyse(c){
-  const P=tuned;
-  const atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14,s=swings(c),q=findQM(c,s),last=c.at(-1);
-  const snr=q&&s.filter(p=>p.i<q.from&&Math.abs(p.v-q.entry)<=atr*.5).length>=2;
-  let reject=false,stop=0,lot=0;
-  if(q){
-    reject=q.sell?last.h>=q.entry-atr*P.tol&&last.c<last.o&&last.c<q.entry:last.l<=q.entry+atr*P.tol&&last.c>last.o&&last.c>q.entry;
-    stop=q.head+(q.sell?P.buf:-P.buf)*atr;
-    const per=Math.abs(q.entry-stop)*$('val').value;
-    lot=per>0?Math.floor(balance()*$('risk').value/100/per*100+1e-9)/100:0;
+function bias(c){
+  let b=0,hi,lo;
+  for(let i=6;i<c.length;i++){
+    const j=i-4,w=c.slice(j-3,j+4);
+    if(w.length===7){if(w.every(x=>x.h<=c[j].h))hi=c[j].h;if(w.every(x=>x.l>=c[j].l))lo=c[j].l}
+    if(c[i].c>hi)b=1;else if(c[i].c<lo)b=-1;
   }
-  const rules=[['SNR level',snr],['Quasimodo pattern',!!q],['Rejection candle',reject],['Stop fits your risk',lot>=.01]];
-  const n=rules.filter(r=>r[1]).length;
-  $('verdict').textContent=n===4?(q.sell?'Sell signal':'Buy signal'):`No signal yet: ${n} of 4 rules`;
-  $('verdict').style.color=n===4?col(q.sell?-1:1):'';
+  return b;
+}
+function qm(c,dir){
+  const s=swings(c),atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14,sell=dir<0;
+  for(let n=s.length-4;n>=0;n--){
+    const [a,b,h,d]=s.slice(n,n+4);
+    if(a.type!==(sell?'H':'L')||(h.v-a.v)*dir>=0||(d.v-b.v)*dir<=0)continue;
+    if(c.slice(d.i+1).some(x=>(x.c-h.v)*dir<0))continue;
+    const prior=s.filter(p=>p.i<a.i&&Math.abs(p.v-a.v)<=atr*.5);
+    return {level:a.v,head:h.v,target:d.v,atr,rejected:prior.filter(p=>p.type===a.type).length>0,flipped:prior.some(p=>p.type!==a.type)};
+  }
+}
+const inZone=(x,z,dir)=>dir<0?x.h>=z.level-z.atr*.3&&x.c<z.head:x.l<=z.level+z.atr*.3&&x.c>z.head;
+function evaluate(w,d,h4,h1,e){
+  const W=bias(w),D=bias(d),dir=W===D?W:0,x=e.at(-1),name=v=>v>0?'Bullish':v<0?'Bearish':'Unclear';
+  const Z=dir?[['4h',qm(h4,dir)],['1h',qm(h1,dir)]].filter(z=>z[1]):[];
+  const hit=Z.find(z=>inZone(x,z[1],dir)),[ztf,z]=hit||Z[0]||[];
+  let ok=false,small=false,sl=0,tp=0,score=0,lot=0;
+  if(z){
+    const m=qm(e.slice(-120),dir);
+    small=!!m&&(m.level-z.level)*dir<=z.atr*.3&&(m.level-z.head)*dir>0&&inZone(x,m,dir);
+    const reject=(x.c-x.o)*dir>0&&(x.c-(small?m.level:z.level))*dir>0;
+    ok=!!(hit||small)&&reject;
+    sl=z.head-dir*z.atr*.2;tp=z.target;
+    const both=Z.length>1&&Math.abs(Z[0][1].level-Z[1][1].level)<=Z[0][1].atr*.5;
+    score=[both,z.rejected,z.flipped,small].filter(Boolean).length;
+    const risk=$('risk').value*(.5+.25*score),per=Math.abs(x.c-sl)*$('val').value;
+    lot=per>0?Math.floor(balance()*risk/100/per*100+1e-9)/100:0;
+    if((tp-x.c)*dir<Math.abs(x.c-sl))ok=false;
+  }
+  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${z.level.toFixed(2)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],['Lot size is 0.01 or more',lot>=.01]];
+  const go=rules.every(r=>r[1]);
+  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 4`;
+  $('verdict').style.color=go?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  $('plan').innerHTML=q?[[q.sell?'Sell zone':'Buy zone',q.entry],['Stop loss',stop],['Target',q.target],['Lot size',lot]].map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join(''):'';
+  $('plan').innerHTML=z?[['Zone level',z.level],['Stop loss',sl],['Target',tp],[`Lot (confidence ${score+1}/5)`,lot]].map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join(''):'';
+  return go?{id:z.head,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
 }
-function signalAt(c,P=tuned){
-  const atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14,s=swings(c),q=findQM(c,s),x=c.at(-1);
-  if(!q||s.filter(p=>p.i<q.from&&Math.abs(p.v-q.entry)<=atr*.5).length<2)return;
-  const ok=q.sell?x.h>=q.entry-atr*P.tol&&x.c<x.o&&x.c<q.entry:x.l<=q.entry+atr*P.tol&&x.c>x.o&&x.c>q.entry;
-  const sl=q.head+(q.sell?P.buf:-P.buf)*atr;
-  if(!ok||(q.sell?x.c<=q.target||x.c>=sl:x.c>=q.target||x.c<=sl))return;
-  return {id:q.head,t:x.t,sell:q.sell,entry:x.c,sl,tp:q.target};
-}
-function track(tf){
-  const h=load('signals',[]),closed=candles.slice(0,-1);
-  for(let i=50;i<=closed.length;i++){
-    const g=signalAt(closed.slice(0,i));
-    if(g&&!h.some(x=>x.tf===tf&&(x.t===g.t||x.id===g.id)))h.push({...g,tf});
-  }
-  for(const g of h){
-    if(g.res||g.tf!==tf||g.t<candles[0].t)continue;
-    for(const x of candles.filter(x=>x.t>g.t)){
-      if(g.sell?x.h>=g.sl:x.l<=g.sl){g.res='SL';break} // both in one candle counts as SL
-      if(g.sell?x.l<=g.tp:x.h>=g.tp){g.res='TP';break}
+function track(tf,g){
+  const h=load('signals2',[]);
+  if(g&&!h.some(x=>x.tf===tf&&(x.t===g.t||x.id===g.id)))h.push({...g,tf});
+  for(const o of h){
+    const c=cache[o.tf]?.c;if(o.res||!c||o.t<c[0].t)continue;
+    for(const x of c.filter(x=>x.t>o.t)){
+      if(o.sell?x.h>=o.sl:x.l<=o.sl){o.res='SL';break}
+      if(o.sell?x.l<=o.tp:x.h>=o.tp){o.res='TP';break}
     }
   }
-  h.sort((a,b)=>b.t.localeCompare(a.t));
-  store('signals',h.slice(0,50));showHistory();
+  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals2',h.slice(0,20));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals',[]).slice(0,20).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, SL ${g.sl.toFixed(2)}, TP ${g.tp.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals2',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, SL ${g.sl.toFixed(2)}, TP ${g.tp.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
-function score(c,P,from,to){
-  const seen=new Set();let n=0,r=0;
-  for(let i=Math.max(200,from);i<to;i++){
-    const g=signalAt(c.slice(i-200,i),P);
-    if(!g||seen.has(g.id))continue;seen.add(g.id);
-    for(let k=i;k<to;k++){
-      const x=c[k];
-      if(g.sell?x.h>=g.sl:x.l<=g.sl){n++;r--;break}
-      if(g.sell?x.l<=g.tp:x.h>=g.tp){n++;r+=Math.abs(g.tp-g.entry)/Math.abs(g.entry-g.sl);break}
-    }
-  }
-  return {n,avg:n?r/n:0};
-}
-async function tune(){
-  const out=$('tuneout'),btn=$('tune');btn.disabled=true;out.textContent='Testing, this can take a minute...';
-  try{
-    const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${$('tf').value}&outputsize=5000&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
-    if(!j.values)throw new Error(j.message||'No data returned');
-    const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse().slice(0,-1),cut=Math.floor(c.length*.7);
-    let best;
-    for(const tol of [.15,.3,.5])for(const buf of [.2,.5,.8]){
-      await new Promise(f=>setTimeout(f));
-      const a=score(c,{tol,buf},0,cut);
-      if(a.n>=20&&(!best||a.avg>best.a.avg))best={P:{tol,buf},a};
-    }
-    if(!best){out.textContent='Fewer than 20 past trades, too few to judge. Nothing changed.';return}
-    const now=score(c,tuned,cut,c.length),next=score(c,best.P,cut,c.length);
-    const better=next.n>=10&&next.avg>0&&next.avg>now.avg;
-    if(better){tuned=best.P;store('tuned',tuned)}
-    out.textContent=`Newer data: current ${now.avg.toFixed(2)}R per trade (${now.n} trades), candidate ${next.avg.toFixed(2)}R (${next.n}). ${better?'Candidate applied.':'No reliable improvement, settings kept.'}`;
-  }catch(e){out.textContent='Test failed: '+e.message}
-  finally{btn.disabled=false}
-}
-$('tune').onclick=tune;
-$('reset').onclick=()=>{tuned={tol:.3,buf:.2};store('tuned',tuned);$('tuneout').textContent='Back to the original settings.';scan()};
 function draw(){
   const v=candles.slice(-$('count').value);if(!v.length)return;
   const lo=Math.min(...v.map(x=>x.l)),hi=Math.max(...v.map(x=>x.h)),y=p=>295-(p-lo)/(hi-lo||1)*290,w=600/v.length;
@@ -175,19 +155,27 @@ function draw(){
    :v.map((x,i)=>{const k=x.c>=x.o?'var(--up)':'var(--down)',m=(i+.5)*w;return `<path stroke="${k}" d="M${m} ${y(x.h)}V${y(x.l)}"/><rect fill="${k}" x="${m-w*.35}" width="${w*.7}" y="${y(Math.max(x.o,x.c))}" height="${Math.max(1,Math.abs(y(x.o)-y(x.c)))}"/>`}).join('');
 }
 function clear(msg){$('status').textContent=msg;$('verdict').textContent='No signal: data is not current';$('list').innerHTML=$('plan').innerHTML=''}
+const cache={};
+async function get(tf,mins){
+  const k=cache[tf];if(k&&Date.now()-k.at<mins*6e4)return k.c;
+  const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=300&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
+  if(!j.values)throw new Error(j.message||'No data returned');
+  const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
+  cache[tf]={at:Date.now(),c};return c;
+}
 async function scan(){
   if(busy||$('app').hidden)return;busy=true;
-  const tf=$('tf').value;
+  const tf=$('tf').value,etf=$('etf').value;
   try{
-    const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=200&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
-    if(!j.values)throw new Error(j.message||'No data returned');
-    candles=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
-    $('price').textContent='XAUUSD '+candles.at(-1).c.toFixed(2);
-    $('status').textContent=`${tf} chart, last candle ${candles.at(-1).t}`;
-    draw();analyse(candles.slice(0,-1));track(tf);
-  }catch(e){clear('Could not update: '+e.message)}
+    const [w,d,h4,h1,e]=await Promise.all([['1week',60],['1day',60],['4h',15],['1h',15],[etf,4]].map(a=>get(...a)));
+    const g=evaluate(...[w,d,h4,h1,e].map(c=>c.slice(0,-1)));
+    track(etf,g);
+    candles=await get(tf,4);
+    $('price').textContent='XAUUSD '+e.at(-1).c.toFixed(2);
+    $('status').textContent=`${tf} chart, entries on ${etf}, checked ${new Date().toLocaleTimeString()}`;
+    draw();
+  }catch(err){clear('Could not update: '+err.message)}
   busy=false;
-  if(tf!==$('tf').value)scan();
 }
 function render(){
   const t=trades(),w=t.filter(x=>x.pl>0).length;
@@ -239,6 +227,6 @@ async function news(){
 }
 news();setInterval(news,36e5);
 addEventListener('hashchange',route);
-setInterval(()=>{if(!document.hidden)scan()},120000);
+setInterval(()=>{if(!document.hidden)scan()},300000);
 route();show(!!load('key',''));
 </script></body></html>
