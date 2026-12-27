@@ -178,9 +178,27 @@ function draw(){
 }
 function clear(msg){$('status').textContent=msg;$('verdict').textContent='No signal: data is not current';$('list').innerHTML=$('plan').innerHTML=''}
 const cache={};
+function merge(c,key){
+  const out=[];let last;
+  for(const x of c){
+    const k=key(x.t),o=out.at(-1);
+    if(k===last){o.h=Math.max(o.h,x.h);o.l=Math.min(o.l,x.l);o.c=x.c}else{out.push({...x});last=k}
+  }
+  return out;
+}
+const week=t=>{const d=new Date(t.slice(0,10)+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString()};
+const four=t=>t.slice(0,11)+Math.floor(+t.slice(11,13)/4);
+const pending={};
 async function get(tf,mins){
+  // weekly and 4h are built from daily and 1h, which saves two requests
+  if(tf==='1week')return merge(await get('1day',60),week);
+  if(tf==='4h')return merge(await get('1h',15),four);
+  const id=$('pair').value+tf;
+  return pending[id]||(pending[id]=request(tf,mins).finally(()=>delete pending[id]));
+}
+async function request(tf,mins){
   const p=$('pair').value,id=p+tf,k=cache[id];if(k&&Date.now()-k.at<mins*6e4)return k.c;
-  const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=${p}&interval=${tf}&outputsize=300&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
+  const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=${p}&interval=${tf}&outputsize=${tf==='1day'?2000:tf==='1h'?1500:300}&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
   if(!j.values)throw new Error(j.message||'No data returned');
   const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
   cache[id]={at:Date.now(),c};return c;
@@ -197,7 +215,11 @@ async function scan(){
     $('price').textContent=pair+' '+f(e.at(-1).c);
     $('status').textContent=`${tf} chart, entries on ${etf}, checked ${new Date().toLocaleTimeString()}`;
     draw();
-  }catch(err){clear('Could not update: '+err.message)}
+  }catch(err){
+    const limit=/credits/i.test(err.message);
+    clear(limit?'Free data limit reached. Retrying in 1 minute.':'Could not update: '+err.message);
+    if(limit)setTimeout(scan,61000);
+  }
   busy=false;
   if(pair!==$('pair').value)scan();
 }
