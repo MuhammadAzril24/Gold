@@ -35,8 +35,9 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <nav><b>Gold Desk</b><a href="#dash">Dashboard</a><a href="#news">News</a><a href="#signals">Signals</a><a href="#pnl">Calendar</a><a href="#journal">Journal</a><a href="#set">Settings</a></nav>
 <main>
 <div data-page="dash">
+<section><label>Pair<select id="pair"></select></label></section>
 <section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
-<section><h2 id="price">XAUUSD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
+<section><h2 id="price">XAU/USD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>High impact USD news</h2><p class="dim">The lean is a simple rule on forecast vs previous, not a prediction you can rely on. The market reacts to how the actual figure differs from forecast.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
@@ -47,15 +48,15 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <label>Candles shown<select id="count"><option>40</option><option selected>80</option><option>150</option></select></label></section>
 <section><h2>Account and risk</h2><label>Starting balance (USC)<input id="bal" type="number" value="2000"></label>
 <label>Risk per trade (%)<input id="risk" type="number" value="1" step="0.5"></label>
-<label>Max stop (pips, 1 pip = $0.10)<input id="pips" type="number" value="100" min="1"></label>
-<label>USC per $1 move, 1 lot<input id="val" type="number" value="100"></label>
+<label>Max stop (pips, size depends on pair)<input id="pips" type="number" value="100" min="1"></label>
+<label>USC per 1.0 price move, 1 lot<input id="val" type="number" value="100"></label>
 <button id="out">Sign out</button></section></div>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','val','type','tf','count','etf','pips'];
+const prefs=['user','key','bal','risk','type','tf','count','etf'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
@@ -87,6 +88,18 @@ function findQM(c,s){
   }
 }
 
+const PAIRS={'XAU/USD':[.1,100,100,2],'BTC/USD':[1,1,500,2],'EUR/USD':[.0001,100000,100,5],'GBP/USD':[.0001,100000,100,5],'AUD/USD':[.0001,100000,100,5],'NZD/USD':[.0001,100000,100,5],'USD/JPY':[.01,630,100,3],'USD/CHF':[.0001,125000,100,5],'USD/CAD':[.0001,72000,100,5]};
+$('pair').innerHTML=Object.keys(PAIRS).map(p=>`<option>${p}</option>`).join('');
+$('pair').value=load('pair','XAU/USD');
+const f=(v,p=$('pair').value)=>v.toFixed(PAIRS[p][3]);
+function loadPair(){
+  const p=$('pair').value,gold=p==='XAU/USD';
+  $('val').value=load('val_'+p,gold?load('val',100):PAIRS[p][1]);
+  $('pips').value=load('pips_'+p,gold?load('pips',100):PAIRS[p][2]);
+}
+loadPair();
+$('pair').onchange=()=>{store('pair',$('pair').value);loadPair();candles=[];zoneNow=null;$('chart').innerHTML='';$('price').textContent=$('pair').value;clear('Loading...');scan()};
+['val','pips'].forEach(k=>$(k).onchange=()=>{store(k+'_'+$('pair').value,$(k).value);scan()});
 function bias(c){
   let b=0,hi,lo;
   for(let i=6;i<c.length;i++){
@@ -118,7 +131,7 @@ function evaluate(w,d,h4,h1,e){
     const m=qm(e.slice(-120),dir);
     small=!!m&&(m.level-z.level)*dir<=z.atr*.3&&(m.level-z.head)*dir>0&&inZone(x,m,dir);
     sl=z.head-dir*z.atr*.2;tp=z.target;
-    const max=$('pips').value*.1,near=sl+dir*max,soft=z.level+dir*-z.atr*.3;
+    const max=$('pips').value*PAIRS[$('pair').value][0],near=sl+dir*max,soft=z.level+dir*-z.atr*.3;
     const edge=dir<0?Math.max(soft,near):Math.min(soft,near);
     zoneNow={a:edge,b:z.head,dir};
     const dist=(x.c-sl)*dir;
@@ -130,20 +143,20 @@ function evaluate(w,d,h4,h1,e){
     used=balance()>0?lot*per/balance()*100:0;
     if((tp-x.c)*dir<Math.abs(x.c-sl))ok=false;
   }
-  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${z.level.toFixed(2)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],[`Risk ${used.toFixed(1)}% (limit 3%)`,lot>0&&used<=3]];
+  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${f(z.level)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],[`Risk ${used.toFixed(1)}% (limit 3%)`,lot>0&&used<=3]];
   const go=rules.every(r=>r[1]);
   $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 4`;
   $('verdict').style.color=go?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
   const tint=dir<0?'#ff4d4255':'#2fd68a55';
-  $('plan').innerHTML=z?`<div style="background:${tint};grid-column:1/-1">${dir<0?'Sell':'Buy'} entry zone<b>${Math.min(zoneNow.a,zoneNow.b).toFixed(2)} - ${Math.max(zoneNow.a,zoneNow.b).toFixed(2)}</b></div>`+[['Quasimodo level',z.level],['Stop loss',sl],['Target',tp],[`Lot (confidence ${score+1}/5)`,lot]].map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join(''):'';
+  $('plan').innerHTML=z?`<div style="background:${tint};grid-column:1/-1">${dir<0?'Sell':'Buy'} entry zone<b>${f(Math.min(zoneNow.a,zoneNow.b))} - ${f(Math.max(zoneNow.a,zoneNow.b))}</b></div>`+[['Quasimodo level',z.level],['Stop loss',sl],['Target',tp],[`Lot (confidence ${score+1}/5)`,lot]].map(([a,v])=>`<div>${a}<b>${a.startsWith('Lot')?v.toFixed(2):f(v)}</b></div>`).join(''):'';
   return go?{id:z.head,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
 }
 function track(tf,g){
   const h=load('signals2',[]);
-  if(g&&!h.some(x=>x.tf===tf&&(x.t===g.t||x.id===g.id)))h.push({...g,tf});
+  if(g&&!h.some(x=>(x.pair||'XAU/USD')===$('pair').value&&x.tf===tf&&(x.t===g.t||x.id===g.id)))h.push({...g,tf,pair:$('pair').value});
   for(const o of h){
-    const c=cache[o.tf]?.c;if(o.res||!c||o.t<c[0].t)continue;
+    const c=cache[(o.pair||'XAU/USD')+o.tf]?.c;if(o.res||!c||o.t<c[0].t)continue;
     for(const x of c.filter(x=>x.t>o.t)){
       if(o.sell?x.h>=o.sl:x.l<=o.sl){o.res='SL';break}
       if(o.sell?x.l<=o.tp:x.h>=o.tp){o.res='TP';break}
@@ -152,7 +165,7 @@ function track(tf,g){
   h.sort((a,b)=>b.t.localeCompare(a.t));store('signals2',h.slice(0,20));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals2',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, SL ${g.sl.toFixed(2)}, TP ${g.tp.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals2',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.pair||'XAU/USD'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${f(g.entry,g.pair||'XAU/USD')}, SL ${f(g.sl,g.pair||'XAU/USD')}, TP ${f(g.tp,g.pair||'XAU/USD')}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
@@ -166,25 +179,27 @@ function draw(){
 function clear(msg){$('status').textContent=msg;$('verdict').textContent='No signal: data is not current';$('list').innerHTML=$('plan').innerHTML=''}
 const cache={};
 async function get(tf,mins){
-  const k=cache[tf];if(k&&Date.now()-k.at<mins*6e4)return k.c;
-  const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=300&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
+  const p=$('pair').value,id=p+tf,k=cache[id];if(k&&Date.now()-k.at<mins*6e4)return k.c;
+  const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=${p}&interval=${tf}&outputsize=300&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
   if(!j.values)throw new Error(j.message||'No data returned');
   const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
-  cache[tf]={at:Date.now(),c};return c;
+  cache[id]={at:Date.now(),c};return c;
 }
 async function scan(){
   if(busy||$('app').hidden)return;busy=true;
-  const tf=$('tf').value,etf=$('etf').value;
+  const tf=$('tf').value,etf=$('etf').value,pair=$('pair').value;
   try{
     const [w,d,h4,h1,e]=await Promise.all([['1week',60],['1day',60],['4h',15],['1h',15],[etf,4]].map(a=>get(...a)));
+    if(pair!==$('pair').value){busy=false;return scan()}
     const g=evaluate(...[w,d,h4,h1,e].map(c=>c.slice(0,-1)));
     track(etf,g);
     candles=await get(tf,4);
-    $('price').textContent='XAUUSD '+e.at(-1).c.toFixed(2);
+    $('price').textContent=pair+' '+f(e.at(-1).c);
     $('status').textContent=`${tf} chart, entries on ${etf}, checked ${new Date().toLocaleTimeString()}`;
     draw();
   }catch(err){clear('Could not update: '+err.message)}
   busy=false;
+  if(pair!==$('pair').value)scan();
 }
 function render(){
   const t=trades(),w=t.filter(x=>x.pl>0).length;
