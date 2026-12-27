@@ -39,7 +39,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
 <section><h2 id="price">XAU/USD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
-<div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium <span style="color:#ffd83d">●</span> Low</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
+<div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium</p><p class="dim">Forecast vs previous: <span style="color:var(--up)">green</span> is better for the US dollar (often bearish for gold), <span style="color:var(--down)">red</span> is worse (often bullish for gold).</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
 <div data-page="test"><section><h2>Backtest</h2><p class="dim">Runs your current rules and settings on past candles of the selected pair, one trade at a time.</p><label>Spread (pips)<input id="spread" type="number" value="4" min="0"></label><button id="run">Run backtest</button><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
@@ -274,13 +274,17 @@ function lean(e){
   return [strong?'Lean SELL':'Lean BUY',side,`Forecast ${e.forecast} is ${f>p?'higher':'lower'} than previous ${e.previous}, which points to a ${strong?'stronger':'weaker'} US dollar. Gold often moves the opposite way. If the actual comes in ${(side<0)!==inverse?'below':'above'} forecast, this lean can flip. Part of the forecast is usually priced in already.`];
 }
 const esc=t=>String(t??'').replace(/[&<>"]/g,m=>'&#'+m.charCodeAt(0)+';');
-const DOT={High:'#ff4d42',Medium:'#ff9f2e',Low:'#ffd83d'};
+const DOT={High:'#ff4d42',Medium:'#ff9f2e'};
+function tone(e){
+  const d=(parseFloat(e.forecast)-parseFloat(e.previous))*(/unemployment|jobless/i.test(e.title)?-1:1);
+  return d>0?'var(--up)':d<0?'var(--down)':'#9a9a9a';
+}
 async function news(){
   try{
     const r=await fetch('https://raw.githubusercontent.com/MuhammadAzril24/Gold/main/news.json',{cache:'no-store'});
     if(!r.ok)throw 0;
     const a=(await r.json()).filter(e=>e.country==='USD'&&DOT[e.impact]&&new Date(e.date)>Date.now());
-    $('news').innerHTML=a.map(e=>{const [t,side,why]=e.pred?[e.pred.label,e.pred.side,`${e.pred.reason} Estimated move: ${e.pred.pips} pips. Updated ${new Date(e.pred.made*1000).toLocaleString('en-MY')}.`]:lean(e);return `<details class="news"><summary><span role="img" aria-label="${e.impact} impact" title="${e.impact} impact" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${DOT[e.impact]};margin-right:6px"></span><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}</span><span style="display:flex;gap:24px;margin-top:8px;font-size:13px"><span>Forecast<b style="display:block;font-size:22px">${esc(e.forecast)||'-'}</b></span><span>Previous<b style="display:block;font-size:22px">${esc(e.previous)||'-'}</b></span></span></summary><p>${esc(why)}</p></details>`}).join('')||'No more USD news in this week\u2019s calendar.';
+    $('news').innerHTML=a.map(e=>{const [t,side,why]=e.pred?[e.pred.label,e.pred.side,`${e.pred.reason} Estimated move: ${e.pred.pips} pips. Updated ${new Date(e.pred.made*1000).toLocaleString('en-MY')}.`]:lean(e);return `<details class="news"><summary><span role="img" aria-label="${e.impact} impact" title="${e.impact} impact" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${DOT[e.impact]};margin-right:6px"></span><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}</span><span style="display:flex;gap:24px;margin-top:8px;font-size:13px"><span>Forecast<b style="display:block;font-size:22px;color:${tone(e)}">${esc(e.forecast)||'-'}</b></span><span>Previous<b style="display:block;font-size:22px">${esc(e.previous)||'-'}</b></span></span></summary><p>${esc(why)}</p></details>`}).join('')||'No more USD news in this week\u2019s calendar.';
   }catch(e){$('news').textContent='Could not load news. Check that the Update news workflow has run.'}
 }
 news();setInterval(news,36e5);
