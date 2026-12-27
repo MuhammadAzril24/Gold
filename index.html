@@ -39,7 +39,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
 <section><h2 id="price">XAU/USD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
-<div data-page="news"><section><h2>High impact USD news</h2><p class="dim">The lean is a simple rule on forecast vs previous, not a prediction you can rely on. The market reacts to how the actual figure differs from forecast.</p><div id="news"></div></section></div>
+<div data-page="news"><section><h2>High impact USD news</h2><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
@@ -246,7 +246,7 @@ async function news(){
     const r=await fetch('https://raw.githubusercontent.com/MuhammadAzril24/Gold/main/news.json',{cache:'no-store'});
     if(!r.ok)throw 0;
     const a=(await r.json()).filter(e=>e.country==='USD'&&e.impact==='High'&&new Date(e.date)>Date.now());
-    $('news').innerHTML=a.map(e=>{const [t,side,why]=lean(e);return `<details class="news"><summary><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, forecast ${esc(e.forecast)||'-'}, previous ${esc(e.previous)||'-'}</span></summary><p>${esc(why)}</p></details>`}).join('')||'No more high impact USD news in this week\u2019s calendar.';
+    $('news').innerHTML=a.map(e=>{const [t,side,why]=e.pred?[e.pred.label,e.pred.side,`${e.pred.reason} Estimated move: ${e.pred.pips} pips. Updated ${new Date(e.pred.made*1000).toLocaleString('en-MY')}.`]:lean(e);return `<details class="news"><summary><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}, forecast ${esc(e.forecast)||'-'}, previous ${esc(e.previous)||'-'}</span></summary><p>${esc(why)}</p></details>`}).join('')||'No more high impact USD news in this week\u2019s calendar.';
   }catch(e){$('news').textContent='Could not load news. Check that the Update news workflow has run.'}
 }
 news();setInterval(news,36e5);
