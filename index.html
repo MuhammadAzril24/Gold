@@ -35,7 +35,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <nav><b>Gold Desk</b><a href="#dash">Dashboard</a><a href="#news">News</a><a href="#signals">Signals</a><a href="#test">Backtest</a><a href="#pnl">Calendar</a><a href="#journal">Journal</a><a href="#set">Settings</a></nav>
 <main>
 <div data-page="dash">
-<section><label>Pair<select id="pair"></select></label></section>
+<section><label>Pair<select id="pair"></select></label><label>Mode<select id="mode"><option value="intra">Intraday</option><option value="scalp">Scalping</option></select></label></section>
 <section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
 <section><h2 id="price">XAU/USD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
@@ -43,8 +43,8 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
 <div data-page="test"><section><h2>Backtest</h2><p class="dim">Runs your current rules and settings on past candles of the selected pair, one trade at a time.</p><label>Spread (pips)<input id="spread" type="number" value="4" min="0"></label><button id="run">Run backtest</button><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
-<div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USC"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
-<div data-page="set"><section><h2>Chart</h2><label>Entry timeframe<select id="etf"><option>15min</option><option>5min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
+<div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USD"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
+<div data-page="set"><section><h2>Chart</h2><label>Entry timeframe<select id="etf"><option>15min</option><option>5min</option><option>1min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
 <label>Timeframe<select id="tf"><option>5min</option><option selected>15min</option><option>1h</option><option>4h</option></select></label>
 <label>Candles shown<select id="count"><option>40</option><option selected>80</option><option>150</option></select></label></section>
 <section><h2>Account and risk</h2><label>Starting balance (USC)<input id="bal" type="number" value="2000"></label>
@@ -58,7 +58,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','type','tf','count','etf','feed'];
+const prefs=['user','key','bal','risk','type','tf','count','etf','feed','mode'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
@@ -172,7 +172,7 @@ function track(tf,g){
   h.sort((a,b)=>b.t.localeCompare(a.t));store('signals2',h.slice(0,20));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals2',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.pair||'XAU/USD'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${f(g.entry,g.pair||'XAU/USD')}, SL ${f(g.sl,g.pair||'XAU/USD')}, TP ${f(g.tp,g.pair||'XAU/USD')}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals2',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.pair||'XAU/USD'} ${g.tf}${g.mode?' scalp':''}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${f(g.entry,g.pair||'XAU/USD')}, SL ${f(g.sl,g.pair||'XAU/USD')}, TP ${f(g.tp,g.pair||'XAU/USD')}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
@@ -218,13 +218,52 @@ async function request(tf,mins){
   const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
   cache[id]={at:Date.now(),c};return c;
 }
+const ms=t=>Date.parse(t.replace(' ','T')+'Z');
+let redNews=[];
+function scalp(h1,m15,e,quiet){
+  zoneNow=null;
+  const p=$('pair').value,pip=PAIRS[p][0],[lo,hi]={'XAU/USD':[30,60],'BTC/USD':[150,300]}[p]||[8,20];
+  const dir=bias(h1),x=e.at(-1),z=dir?qm(m15,dir):null,min=parseInt($('etf').value);
+  const hour=new Date(ms(x.t)+min*6e4).getUTCHours(),session=hour>=15; // 3pm to midnight Malaysia
+  let reached=false,ok=false,sl=0,tp=0,lot=0,used=0;
+  if(z){
+    zoneNow={a:z.level+dir*z.atr*.3,b:z.level-dir*z.atr*.3,dir};
+    reached=inZone(x,z,dir);
+    const ext=dir<0?Math.max(x.h,e.at(-2).h):Math.min(x.l,e.at(-2).l);
+    let dist=(x.c-ext)*dir+2*pip;
+    dist=Math.max(dist,lo*pip);
+    sl=x.c-dir*dist;tp=x.c+dir*dist*1.5;
+    ok=reached&&(x.c-x.o)*dir>0&&(x.c-z.level)*dir>0&&dist<=hi*pip;
+    const per=dist*$('val').value;
+    lot=Math.max(.01,Math.floor(balance()*$('risk').value/100/per*100+1e-9)/100);
+    used=balance()>0?lot*per/balance()*100:0;
+  }
+  const losses=quiet?0:load('signals2',[]).filter(o=>o.mode==='scalp'&&o.res==='SL'&&o.t.slice(0,10)===x.t.slice(0,10)).length;
+  const news=!quiet&&redNews.some(t=>Math.abs(t-Date.now())<18e5);
+  const rules=[[`1h bias: ${dir>0?'Bullish':dir<0?'Bearish':'Unclear'}`,!!dir],[z?`15min Quasimodo level ${f(z.level)}`:'15min Quasimodo level',!!z],['London or New York session',session],[`Rejection close, stop ${lo} to ${hi} pips`,ok],[news?'Red news within 30 minutes':'No red news nearby',!news],[`Losses today ${losses} of 3, risk ${used.toFixed(1)}%`,losses<3&&lot>0&&used<=3]];
+  const go=rules.every(r=>r[1]);
+  const g=go?{id:x.t,t:x.t,sell:dir<0,entry:x.c,sl,tp,mode:'scalp'}:null;
+  if(quiet){if(funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(reached){funnel[3]++;if(ok){funnel[4]++;if(go)funnel[5]++}}}}}return g}
+  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No scalp yet: ${rules.filter(r=>r[1]).length} of 6`;
+  $('verdict').style.color=go?col(dir):'';
+  $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
+  $('plan').innerHTML=z?`<div style="background:${dir<0?'#ff4d4255':'#2fd68a55'};grid-column:1/-1">${dir<0?'Sell':'Buy'} entry zone<b>${f(Math.min(zoneNow.a,zoneNow.b))} - ${f(Math.max(zoneNow.a,zoneNow.b))}</b></div>`+[['Level',z.level],['Stop loss',sl],['Target',tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
+  return g;
+}
 async function scan(){
   if(busy||$('app').hidden)return;busy=true;
   const tf=$('tf').value,etf=$('etf').value,pair=$('pair').value;
   try{
-    const [w,d,h4,h1,e]=await Promise.all([['1week',60],['1day',60],['4h',15],['1h',15],[etf,4]].map(a=>get(...a)));
-    if(pair!==$('pair').value){busy=false;return scan()}
-    const g=evaluate(...[w,d,h4,h1,e].map(c=>c.slice(0,-1)));
+    let g,e;
+    if($('mode').value==='scalp'){
+      const [h1,m15,c]=await Promise.all([['1h',15],['15min',4],[etf,etf==='1min'?1:4]].map(a=>get(...a)));
+      if(pair!==$('pair').value){busy=false;return scan()}
+      e=c;g=scalp(h1.slice(0,-1),m15.slice(0,-1),c.slice(0,-1));
+    }else{
+      const [w,d,h4,h1,c]=await Promise.all([['1week',60],['1day',60],['4h',15],['1h',15],[etf,4]].map(a=>get(...a)));
+      if(pair!==$('pair').value){busy=false;return scan()}
+      e=c;g=evaluate(...[w,d,h4,h1,c].map(v=>v.slice(0,-1)));
+    }
     track(etf,g);
     candles=await get(tf,4);
     $('price').textContent=pair+' '+f(e.at(-1).c);
@@ -288,6 +327,7 @@ async function news(){
     const r=await fetch('https://raw.githubusercontent.com/MuhammadAzril24/Gold/main/news.json',{cache:'no-store'});
     if(!r.ok)throw 0;
     const a=(await r.json()).filter(e=>e.country==='USD'&&DOT[e.impact]&&new Date(e.date)>Date.now());
+    redNews=a.filter(e=>e.impact==='High').map(e=>Date.parse(e.date));
     $('news').innerHTML=a.map(e=>{const [t,side,why]=e.pred?[e.pred.label,e.pred.side,`${e.pred.reason} Estimated move: ${e.pred.pips} pips. Updated ${new Date(e.pred.made*1000).toLocaleString('en-MY')}.`]:lean(e);return `<details class="news"><summary><span role="img" aria-label="${e.impact} impact" title="${e.impact} impact" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${DOT[e.impact]};margin-right:6px"></span><b>${esc(e.title)}</b> <b style="color:${side?col(side):'#9a9a9a'}">${t}</b><br><span class="dim">${new Date(e.date).toLocaleString('en-MY',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}</span><span style="display:flex;gap:24px;margin-top:8px;font-size:13px"><span>Forecast<b style="display:block;font-size:22px;color:${tone(e)}">${esc(e.forecast)||'-'}</b></span><span>Previous<b style="display:block;font-size:22px">${esc(e.previous)||'-'}</b></span></span></summary><p>${esc(why)}</p></details>`}).join('')||'No more USD news in this week\u2019s calendar.';
   }catch(e){$('news').textContent='Could not load news. Check that the Update news workflow has run.'}
 }
@@ -301,13 +341,26 @@ async function backtest(){
   const out=$('runout'),btn=$('run'),pair=$('pair').value,etf=$('etf').value,cost=$('spread').value*PAIRS[pair][0],done=[],used=new Set();
   btn.disabled=true;out.textContent='Downloading candles...';funnel=[0,0,0,0,0,0];$('runstats').innerHTML=$('runlog').innerHTML='';
   try{
-    const [d,h1,e]=await Promise.all([pastCandles(pair,"1day",2000),pastCandles(pair,"1h",5000),pastCandles(pair,etf,5000)]);
+    const isScalp=$('mode').value==='scalp',[d,h1,e]=await Promise.all([isScalp?pastCandles(pair,"15min",5000):pastCandles(pair,"1day",2000),pastCandles(pair,"1h",5000),pastCandles(pair,etf,5000)]);
+    let qi=0,oi=0,day='',losses=0;
     let open,hour,D,W,H1,H4,di=0,hi=0,first='';
     for(let i=120;i<e.length;i++){
       const x=e[i];
       if(open){
         const stop=open.sell?x.h>=open.sl:x.l<=open.sl,win=open.sell?x.l<=open.tp:x.h>=open.tp;
-        if(stop||win){const risk=Math.abs(open.entry-open.sl);open.r=(stop?-1:Math.abs(open.tp-open.entry)/risk)-cost/risk;done.push(open);open=null}
+        if(stop||win){if(stop&&x.t.slice(0,10)===day)losses++;const risk=Math.abs(open.entry-open.sl);open.r=(stop?-1:Math.abs(open.tp-open.entry)/risk)-cost/risk;done.push(open);open=null}
+        continue;
+      }
+      if(isScalp){
+        if(x.t.slice(0,10)!==day){day=x.t.slice(0,10);losses=0}
+        const end=ms(x.t)+parseInt(etf)*6e4;
+        while(qi<d.length&&ms(d[qi].t)+9e5<=end)qi++;
+        while(oi<h1.length&&ms(h1[oi].t)+36e5<=end)oi++;
+        if(qi<300||oi<100||losses>=3)continue;
+        first=first||x.t;
+        const keep=zoneNow,g=scalp(h1.slice(Math.max(0,oi-300),oi),d.slice(qi-300,qi),e.slice(i-119,i+1),true);zoneNow=keep;
+        if(g)open=g;
+        if(i%100===0){out.textContent=`Testing ${Math.round(i/e.length*100)}%`;await new Promise(r=>setTimeout(r))}
         continue;
       }
       if(x.t.slice(0,13)!==hour){ // only candles already closed at this time
@@ -329,7 +382,7 @@ async function backtest(){
     out.textContent=`${pair} ${etf}, ${first.slice(0,10)||'-'} to ${e.at(-1).t.slice(0,10)}. `+(n<30?'Fewer than 30 trades, too few to judge.':'Past results do not promise future ones.');
     $('runstats').innerHTML=[['Trades',n],['Win rate',n?Math.round(wins/n*100)+'%':'-'],['Average',n?(total/n).toFixed(2)+'R':'-'],['Total',total.toFixed(1)+'R'],['Worst losing streak',worst],['Max drawdown',dd.toFixed(1)+'R']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
     $('runlog').innerHTML=done.slice(-20).reverse().map(t=>`<div class="news"><b style="float:right;color:${col(t.r)}">${t.r>0?'TP':'SL'}</b><b>${t.sell?'SELL':'BUY'}</b><div class="dim">${t.t.slice(0,16)}</div>Entry ${f(t.entry)}, SL ${f(t.sl)}, TP ${f(t.tp)}</div>`).join('');
-    $('runlog').innerHTML=`<div class="news"><b>Where candles drop out</b>${['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit'].map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
+    $('runlog').innerHTML=`<div class="news"><b>Where candles drop out</b>${(isScalp?['Candles checked','1h bias clear','15min Quasimodo exists','Price reached the level','Rejection close and stop OK','Session and risk OK']:['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit']).map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
