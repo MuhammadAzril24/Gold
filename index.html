@@ -130,14 +130,17 @@ function evaluate(w,d,h4,h1,e,quiet){
   const hit=Z.find(z=>inZone(x,z[1],dir)),[ztf,z]=hit||Z[0]||[];
   let ok=false,small=false,sl=0,tp=0,score=0,lot=0,used=0;
   if(z){
+    // Option A: enter at the higher Quasimodo level, stop beyond the lower timeframe structure
     const m=qm(e.slice(-120),dir);
-    small=!!m&&(m.level-z.level)*dir<=z.atr*.3&&(m.level-z.head)*dir>0&&inZone(x,m,dir);
-    sl=z.head-dir*z.atr*.2;tp=z.target;
-    const max=$('pips').value*PAIRS[$('pair').value][0],near=sl+dir*max,soft=z.level+dir*-z.atr*.3;
-    const edge=dir<0?Math.max(soft,near):Math.min(soft,near);
-    zoneNow={a:edge,b:z.head,dir};
+    small=!!m&&Math.abs(m.level-z.level)<=z.atr*.5&&(m.level-z.head)*dir>0;
+    const buf=e.slice(-14).reduce((t,c)=>t+c.h-c.l,0)/14*.2,last=e.slice(-3);
+    const ext=dir<0?Math.max(...last.map(c=>c.h)):Math.min(...last.map(c=>c.l));
+    const stopAt=small?(dir<0?Math.max(m.head,ext):Math.min(m.head,ext)):ext;
+    sl=stopAt-dir*buf;tp=z.target;
+    const max=$('pips').value*PAIRS[$('pair').value][0];
+    zoneNow={a:z.level+dir*z.atr*.3,b:z.level-dir*z.atr*.3,dir};
     const dist=(x.c-sl)*dir;
-    ok=(dir<0?x.h>=edge:x.l<=edge)&&dist>0&&dist<=max&&(x.c-x.o)*dir>0&&(!small||(x.c-m.level)*dir>0);
+    ok=inZone(x,z,dir)&&dist>0&&dist<=max&&(x.c-x.o)*dir>0&&(x.c-z.level)*dir>0;
     const both=Z.length>1&&Math.abs(Z[0][1].level-Z[1][1].level)<=Z[0][1].atr*.5;
     score=[both,z.rejected,z.flipped,small].filter(Boolean).length;
     const risk=$('risk').value*(.5+.25*score),per=Math.min(Math.abs(x.c-sl),max)*$('val').value;
