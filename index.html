@@ -52,13 +52,15 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <label>Max stop (pips, size depends on pair)<input id="pips" type="number" value="100" min="1"></label>
 <label>USC per 1.0 price move, 1 lot<input id="val" type="number" value="100"></label>
 <label>MT5 feed URL<input id="feed" type="password" placeholder="Empty = Twelve Data"></label>
+<label>Scalp target (times stop)<input id="rr" type="number" value="1.5" min="0.5" step="0.5"></label>
+<label>Scalp pullback EMA<input id="ema" type="number" value="20" min="5"></label>
 <button id="out">Sign out</button></section></div>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','type','tf','count','etf','feed','mode'];
+const prefs=['user','key','bal','risk','type','tf','count','etf','feed','mode','rr','ema'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
@@ -223,31 +225,33 @@ let redNews=[];
 function scalp(h1,m15,e,quiet){
   zoneNow=null;
   const p=$('pair').value,pip=PAIRS[p][0],[lo,hi]={'XAU/USD':[30,60],'BTC/USD':[150,300]}[p]||[8,20];
-  const dir=bias(h1),x=e.at(-1),z=dir?qm(m15,dir):null,min=parseInt($('etf').value);
-  const hour=new Date(ms(x.t)+min*6e4).getUTCHours(),session=hour>=15; // 3pm to midnight Malaysia
+  // EMA trend pullback
+  const ema=(c,n)=>c.reduce((a,v,i)=>i?a+(v.c-a)*2/(n+1):v.c,0);
+  const x=e.at(-1),min=parseInt($('etf').value),trend=ema(m15,50),mc=m15.at(-1).c;
+  const fast=ema(e,+$('ema').value),slow=ema(e,50),rr=+$('rr').value;
+  const dir=mc>trend&&fast>slow?1:mc<trend&&fast<slow?-1:0;
+  const hour=new Date(ms(x.t)+min*6e4).getUTCHours(),session=hour>=15;
   let reached=false,ok=false,sl=0,tp=0,lot=0,used=0;
-  if(z){
-    zoneNow={a:z.level+dir*z.atr*.3,b:z.level-dir*z.atr*.3,dir};
-    reached=inZone(x,z,dir);
-    const ext=dir<0?Math.max(x.h,e.at(-2).h):Math.min(x.l,e.at(-2).l);
-    let dist=(x.c-ext)*dir+2*pip;
-    dist=Math.max(dist,lo*pip);
-    sl=x.c-dir*dist;tp=x.c+dir*dist*1.5;
-    ok=reached&&(x.c-x.o)*dir>0&&(x.c-z.level)*dir>0&&dist<=hi*pip;
+  if(dir){
+    const five=e.slice(-5),ext=dir>0?Math.min(...five.map(c=>c.l)):Math.max(...five.map(c=>c.h));
+    reached=dir>0?Math.min(x.l,e.at(-2).l)<=fast:Math.max(x.h,e.at(-2).h)>=fast;
+    const dist=Math.max((x.c-ext)*dir+2*pip,lo*pip);
+    sl=x.c-dir*dist;tp=x.c+dir*dist*rr;
+    ok=reached&&(x.c-x.o)*dir>0&&(x.c-fast)*dir>0&&dist<=hi*pip;
     const per=dist*$('val').value;
     lot=Math.max(.01,Math.floor(balance()*$('risk').value/100/per*100+1e-9)/100);
     used=balance()>0?lot*per/balance()*100:0;
   }
   const losses=quiet?0:load('signals2',[]).filter(o=>o.mode==='scalp'&&o.res==='SL'&&o.t.slice(0,10)===x.t.slice(0,10)).length;
   const news=!quiet&&redNews.some(t=>Math.abs(t-Date.now())<18e5);
-  const rules=[[`1h bias: ${dir>0?'Bullish':dir<0?'Bearish':'Unclear'}`,!!dir],[z?`15min Quasimodo level ${f(z.level)}`:'15min Quasimodo level',!!z],['London or New York session',session],[`Rejection close, stop ${lo} to ${hi} pips`,ok],[news?'Red news within 30 minutes':'No red news nearby',!news],[`Losses today ${losses} of 3, risk ${used.toFixed(1)}%`,losses<3&&lot>0&&used<=3]];
+  const rules=[[`Trend: ${dir>0?'Up':dir<0?'Down':'Unclear'} on 15min and entry chart`,!!dir],[`Pullback to EMA ${$('ema').value}`,reached],['London or New York session',session],[`Trend candle close, stop ${lo} to ${hi} pips`,ok],[news?'Red news within 30 minutes':'No red news nearby',!news],[`Losses today ${losses} of 3, risk ${used.toFixed(1)}%`,losses<3&&lot>0&&used<=3]];
   const go=rules.every(r=>r[1]);
   const g=go?{id:x.t,t:x.t,sell:dir<0,entry:x.c,sl,tp,mode:'scalp'}:null;
-  if(quiet){if(funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(reached){funnel[3]++;if(ok){funnel[4]++;if(go)funnel[5]++}}}}}return g}
+  if(quiet){if(funnel){funnel[0]++;if(dir){funnel[1]++;if(reached){funnel[2]++;if(ok){funnel[3]++;if(session){funnel[4]++;if(go)funnel[5]++}}}}}return g}
   $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No scalp yet: ${rules.filter(r=>r[1]).length} of 6`;
   $('verdict').style.color=go?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  $('plan').innerHTML=z?`<div style="background:${dir<0?'#ff4d4255':'#2fd68a55'};grid-column:1/-1">${dir<0?'Sell':'Buy'} entry zone<b>${f(Math.min(zoneNow.a,zoneNow.b))} - ${f(Math.max(zoneNow.a,zoneNow.b))}</b></div>`+[['Level',z.level],['Stop loss',sl],['Target',tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
+  $('plan').innerHTML=dir?[['Entry',x.c],['Stop loss',sl],['Target',tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
   return g;
 }
 async function scan(){
@@ -380,9 +384,11 @@ async function backtest(){
     for(const t of done){total+=t.r;peak=Math.max(peak,total);dd=Math.max(dd,peak-total);streak=t.r<0?streak+1:0;worst=Math.max(worst,streak)}
     const n=done.length,wins=done.filter(t=>t.r>0).length;
     out.textContent=`${pair} ${etf}, ${first.slice(0,10)||'-'} to ${e.at(-1).t.slice(0,10)}. `+(n<30?'Fewer than 30 trades, too few to judge.':'Past results do not promise future ones.');
+    const cutAt=e[Math.floor(e.length*.7)].t,part=a=>a.length?`${(a.reduce((q,t)=>q+t.r,0)/a.length).toFixed(2)}R over ${a.length} trades`:'no trades';
+    out.textContent+=` Average, older 70%: ${part(done.filter(t=>t.t<cutAt))}. Newest 30%: ${part(done.filter(t=>t.t>=cutAt))}.`;
     $('runstats').innerHTML=[['Trades',n],['Win rate',n?Math.round(wins/n*100)+'%':'-'],['Average',n?(total/n).toFixed(2)+'R':'-'],['Total',total.toFixed(1)+'R'],['Worst losing streak',worst],['Max drawdown',dd.toFixed(1)+'R']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
     $('runlog').innerHTML=done.slice(-20).reverse().map(t=>`<div class="news"><b style="float:right;color:${col(t.r)}">${t.r>0?'TP':'SL'}</b><b>${t.sell?'SELL':'BUY'}</b><div class="dim">${t.t.slice(0,16)}</div>Entry ${f(t.entry)}, SL ${f(t.sl)}, TP ${f(t.tp)}</div>`).join('');
-    $('runlog').innerHTML=`<div class="news"><b>Where candles drop out</b>${(isScalp?['Candles checked','1h bias clear','15min Quasimodo exists','Price reached the level','Rejection close and stop OK','Session and risk OK']:['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit']).map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
+    $('runlog').innerHTML=`<div class="news"><b>Where candles drop out</b>${(isScalp?['Candles checked','Trend clear','Pulled back to EMA','Close and stop OK','Inside session','Risk OK']:['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit']).map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
