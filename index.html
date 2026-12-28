@@ -48,7 +48,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <label>Timeframe<select id="tf"><option>5min</option><option selected>15min</option><option>1h</option><option>4h</option></select></label>
 <label>Candles shown<select id="count"><option>40</option><option selected>80</option><option>150</option></select></label></section>
 <section><h2>Account and risk</h2><label>Starting balance (USC)<input id="bal" type="number" value="2000"></label>
-<label>Risk per trade (%)<input id="risk" type="number" value="1" step="0.5"></label>
+<label>Risk per trade (%)<input id="risk" type="number" value="5" step="0.5"></label>
 <label>Max stop (pips, size depends on pair)<input id="pips" type="number" value="100" min="1"></label>
 <label>USC per 1.0 price move, 1 lot<input id="val" type="number" value="100"></label>
 <label>MT5 feed URL<input id="feed" type="password" placeholder="Empty = Twelve Data"></label>
@@ -150,7 +150,7 @@ function evaluate(w,d,h4,h1,e,quiet){
     used=balance()>0?lot*per/balance()*100:0;
     if((tp-x.c)*dir<Math.abs(x.c-sl))ok=false;
   }
-  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${f(z.level)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],[`Risk ${used.toFixed(1)}% (limit 3%)`,lot>0&&used<=3]];
+  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${f(z.level)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],[`Risk ${used.toFixed(1)}% (limit 10%)`,lot>0&&used<=10]];
   const go=rules.every(r=>r[1]);
   if(quiet&&funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(dir<0?x.h>=zoneNow.a:x.l<=zoneNow.a){funnel[3]++;if(ok)funnel[4]++;if(go)funnel[5]++}}}}
   if(quiet)return go?{id:z.head,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;

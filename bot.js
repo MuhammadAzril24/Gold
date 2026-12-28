@@ -17,7 +17,7 @@ async function notify(text) {
 
 const bot = `
 ;(async () => {
-  Object.entries({ pair: 'XAU/USD', etf: '15min', bal: 2000, risk: 1, val: 100, pips: 100, feed: '' })
+  Object.entries({ pair: 'XAU/USD', etf: '15min', bal: 2000, risk: 5, val: 100, pips: 100, feed: '' })
     .forEach(([k, v]) => $(k).value = v);
   $('key').value = process.env.TWELVE_KEY || '';
   const trades = fs.existsSync('trades.json') ? JSON.parse(fs.readFileSync('trades.json')) : [];
