@@ -54,13 +54,14 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <label>MT5 feed URL<input id="feed" type="password" placeholder="Empty = Twelve Data"></label>
 <label>Trail starts at (R)<input id="tstart" type="number" value="1" min="0.5" step="0.5"></label>
 <label>Trail distance (R)<input id="tgap" type="number" value="1" min="0.5" step="0.5"></label>
+<label>Method<select id="method"><option value="loose">Loose: all QM and CRT</option><option value="strict">Strict: with bias</option></select></label>
 <button id="out">Sign out</button></section></div>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','type','tf','count','etf','feed','tstart','tgap'];
+const prefs=['user','key','bal','risk','type','tf','count','etf','feed','tstart','tgap','method'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
@@ -222,13 +223,63 @@ async function request(tf,mins){
 }
 const ms=t=>Date.parse(t.replace(' ','T')+'Z');
 let redNews=[];
+// every unbroken Quasimodo, not only the newest
+function qmAll(c,dir){
+  const s=swings(c),atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14,out=[];
+  for(let n=s.length-4;n>=0;n--){
+    const [a,b,h,d]=s.slice(n,n+4);
+    if(a.type!==(dir<0?'H':'L')||(h.v-a.v)*dir>=0||(d.v-b.v)*dir<=0)continue;
+    if(!c.slice(d.i+1).some(x=>(x.c-h.v)*dir<0))out.push({level:a.v,target:d.v,atr,key:h.v});
+  }
+  return out;
+}
+function loose(h4,h1,e,quiet){
+  zoneNow=null;
+  const x=e.at(-1),max=$('pips').value*PAIRS[$('pair').value][0];
+  const buf=e.slice(-14).reduce((t,c)=>t+c.h-c.l,0)/14*.2,last=e.slice(-3),found=[];
+  for(const dir of [1,-1]){
+    const ext=dir<0?Math.max(...last.map(c=>c.h)):Math.min(...last.map(c=>c.l));
+    for(const [name,c] of [['4h',h4.slice(-150)],['1h',h1.slice(-300)],[$('etf').value,e]])
+      for(const z of qmAll(c,dir)){
+        if(dir<0?x.h>=z.level-z.atr*.3&&x.c<z.key:x.l<=z.level+z.atr*.3&&x.c>z.key)
+          found.push({name:name+' Quasimodo',dir,level:z.level,sl:ext-dir*buf,tp:z.target,id:name+dir+z.key,confirm:(x.c-z.level)*dir>0});
+      }
+    // CRT: a candle sweeps the previous candle's high or low and closes back inside its range
+    for(const [name,c] of [['4h',h4],['1h',h1]]){
+      const a=c.at(-2),b=c.at(-1);
+      if(!a||!b)continue;
+      const swept=dir<0?b.h>a.h&&b.c<a.h&&b.c>a.l:b.l<a.l&&b.c>a.l&&b.c<a.h;
+      const wick=dir<0?b.h:b.l;
+      if(swept)found.push({name:name+' CRT',dir,level:dir<0?a.h:a.l,sl:wick-dir*buf,tp:dir<0?a.l:a.h,id:name+'crt'+dir+b.t,confirm:(wick-x.c)*dir<0});
+    }
+  }
+  const check=z=>{const dist=(x.c-z.sl)*z.dir;return {...z,dist,close:z.confirm&&(x.c-x.o)*z.dir>0,fit:dist>0&&dist<=max&&(z.tp-x.c)*z.dir>=dist}};
+  const all=found.map(check),best=all.find(z=>z.close&&z.fit)||all.find(z=>z.close)||all[0];
+  let lot=0,used=0;
+  if(best){
+    const per=Math.min(Math.abs(best.dist),max)*$('val').value;
+    lot=Math.max(.01,Math.floor(balance()*$('risk').value/100/per*100+1e-9)/100);
+    used=balance()>0?lot*per/balance()*100:0;
+    zoneNow={a:best.level+buf,b:best.level-buf,dir:best.dir};
+  }
+  const rules=[[best?`${best.name} at ${f(best.level)}`:'A Quasimodo level or CRT sweep',!!best],['Rejection candle closed',!!best&&best.close],['Stop within limit, reward at least 1:1',!!best&&best.fit],[`Risk ${used.toFixed(1)}% (limit 10%)`,lot>0&&used<=10]];
+  const go=rules.every(r=>r[1]);
+  const g=go?{id:best.id,t:x.t,sell:best.dir<0,entry:x.c,sl:best.sl,tp:best.tp}:null;
+  if(quiet){if(funnel){funnel[0]++;if(best){funnel[1]++;if(best.close){funnel[2]++;if(best.fit){funnel[3]++;if(go)funnel[4]++}}}}return g}
+  $('verdict').textContent=go?(best.dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 4`;
+  $('verdict').style.color=go?col(best.dir):'';
+  $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
+  $('plan').innerHTML=best?`<div style="background:${best.dir<0?'#ff4d4255':'#2fd68a55'};grid-column:1/-1">${best.dir<0?'Sell':'Buy'} level<b>${f(best.level)}</b></div>`+[['Entry',x.c],['Stop loss',best.sl],['Target',best.tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
+  return g;
+}
 async function scan(){
   if(busy||$('app').hidden)return;busy=true;
   const tf=$('tf').value,etf=$('etf').value,pair=$('pair').value;
   try{
     const [w,d,h4,h1,e]=await Promise.all([['1week',60],['1day',60],['4h',15],['1h',15],[etf,4]].map(a=>get(...a)));
     if(pair!==$('pair').value){busy=false;return scan()}
-    const g=evaluate(...[w,d,h4,h1,e].map(v=>v.slice(0,-1)));
+    const [W1,D1,H4,H1,E]=[w,d,h4,h1,e].map(v=>v.slice(0,-1));
+    const g=$('method').value==='loose'?loose(H4,H1,E):evaluate(W1,D1,H4,H1,E);
     track(etf,g);
     candles=await get(tf,4);
     $('price').textContent=pair+' '+f(e.at(-1).c);
@@ -336,7 +387,7 @@ async function backtest(){
       }
       if(H1.length<200||W.length<20)continue;
       first=first||x.t;
-      const keep=zoneNow,g=evaluate(W,D,H4,H1,e.slice(i-119,i+1),true);zoneNow=keep;
+      const keep=zoneNow,slice=e.slice(i-119,i+1),g=$('method').value==='loose'?loose(H4,H1,slice,true):evaluate(W,D,H4,H1,slice,true);zoneNow=keep;
       if(g&&!used.has(g.id)){used.add(g.id);g.tr=trail(e,i,g,cost);open=g}
       if(i%100===0){out.textContent=`Testing ${Math.round(i/e.length*100)}%`;await new Promise(r=>setTimeout(r))}
     }
@@ -350,7 +401,7 @@ async function backtest(){
     const compare=`<div class="news"><b>Same ${n} entries</b>${cmp('Fixed stop',done.map(t=>t.r))}${cmp('Trailing stop',done.map(t=>t.tr))}</div>`;
     $('runstats').innerHTML=[['Trades',n],['Win rate',n?Math.round(wins/n*100)+'%':'-'],['Average',n?(total/n).toFixed(2)+'R':'-'],['Total',total.toFixed(1)+'R'],['Worst losing streak',worst],['Max drawdown',dd.toFixed(1)+'R'],['Average hold',n?hrs(done.reduce((a,t)=>a+ms(t.end)-ms(t.t),0)/n):'-'],['Longest hold',n?hrs(Math.max(...done.map(t=>ms(t.end)-ms(t.t)))):'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
     $('runlog').innerHTML=done.slice(-20).reverse().map(t=>`<div class="news"><b style="float:right;color:${col(t.r)}">${t.r>0?'TP':'SL'}</b><b>${t.sell?'SELL':'BUY'}</b><div class="dim">${t.t.slice(0,16)}</div>Entry ${f(t.entry)}, SL ${f(t.sl)}, TP ${f(t.tp)}</div>`).join('');
-    $('runlog').innerHTML=compare+`<div class="news"><b>Where candles drop out</b>${['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit'].map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
+    $('runlog').innerHTML=compare+`<div class="news"><b>Where candles drop out</b>${($('method').value==='loose'?['Candles checked','Level or CRT touched','Rejection close','Stop and reward OK','Risk within limit']:['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit']).map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
