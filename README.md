@@ -12,10 +12,11 @@ A trading dashboard for gold, Bitcoin and major forex pairs, with an optional MT
 - **Calendar and Journal:** daily profit and loss from trades you enter
 - **Settings:** timeframes, risk, maximum stop and more
 
-## Strategy (London breakout, XAUUSD M15)
+## Strategy (AMD, XAUUSD M15)
 
-Asian range 00:00-07:00 London. First M15 close outside it (by 0.1 ATR) between 07:00 and 11:00.
-Stop 1.5 ATR, target 2R, flat by 20:00 London, one trade a day, no entry near red news.
+Accumulation: Asian range 00:00-07:00 London. Manipulation: one side is swept before 12:00.
+Distribution: enter on the first M15 close back inside. Stop beyond the sweep.
+No fixed target: at +1R the stop goes to entry, at +2R to +1R, and so on. Flat by 20:00 London.
 **Unproven:** pass the Backtest tab before any trade.
 
 ## Setup

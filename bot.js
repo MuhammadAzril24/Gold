@@ -22,30 +22,33 @@ const bot = `
   const trades = fs.existsSync('trades.json') ? JSON.parse(fs.readFileSync('trades.json')) : [];
   await news();
   const e = (await get('15min')).slice(0, -1), U = t => ms(t) - 8 * 36e5;
-  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') await notify('Gold Desk bot is working (London breakout). XAUUSD ' + e.at(-1).c.toFixed(2));
-  const open = trades.find(t => t.v === 2 && t.r == null);
+  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') await notify('Gold Desk bot is working (AMD). XAUUSD ' + e.at(-1).c.toFixed(2));
+  const open = trades.find(t => t.v === 3 && t.r == null);
   if (open) {
-    const dir = open.sell ? -1 : 1;
-    for (const x of e.filter(x => x.t > open.t)) {
-      const stop = open.sell ? x.h >= open.sl : x.l <= open.sl, win = open.sell ? x.l <= open.tp : x.h >= open.tp;
-      const time = lon(U(x.t)).hr >= 20 || lon(U(x.t)).day !== open.id;
-      if (!stop && !win && !time) continue;
-      const exit = time ? x.o : stop ? open.sl : open.tp;
-      open.r = +((exit - open.entry) * dir / Math.abs(open.entry - open.sl)).toFixed(2);
-      await notify((time ? 'CLOSE NOW (end of day) ' : stop ? 'Stop loss hit ' : 'Target hit ') + open.r + 'R');
-      break;
+    const dir = open.sell ? -1 : 1, risk = (open.entry - open.sl) * dir;
+    for (const x of e.filter(x => x.t > open.last)) {
+      const time = lon(U(x.t)).hr >= 20 || lon(U(x.t)).day !== open.id, hit = open.sell ? x.h >= open.stop : x.l <= open.stop;
+      if (time || hit) {
+        open.r = +(((time ? x.o : open.stop) - open.entry) * dir / risk).toFixed(2);
+        await notify((time ? 'CLOSE NOW (end of day) ' : 'Stop hit, trade closed ') + open.r + 'R');
+        break;
+      }
+      open.best = open.sell ? Math.min(open.best, x.l) : Math.max(open.best, x.h);
+      const next = step(open.entry, risk, dir, open.best, open.stop);
+      if (next !== open.stop) { open.stop = +next.toFixed(2); await notify('MOVE STOP to ' + open.stop); }
+      open.last = x.t;
     }
   } else {
     const g = evaluate(null, null, null, null, e);
     const age = Date.now() - (U(e.at(-1).t) + 9e5);
-    if (g && age < 30 * 6e4 && !trades.some(t => t.v === 2 && t.id === g.id)) {
-      trades.push({ ...g, v: 2 });
-      await notify((g.sell ? 'SELL' : 'BUY') + ' XAUUSD about ' + g.entry.toFixed(2) + '\\nSL ' + g.sl.toFixed(2) + '\\nTP ' + g.tp.toFixed(2) + '\\nClose by 4am Malaysia time (3am in UK summer)');
+    if (g && age < 30 * 6e4 && !trades.some(t => t.v === 3 && t.id === g.id)) {
+      trades.push({ ...g, v: 3, stop: g.sl, best: g.entry, last: g.t });
+      await notify((g.sell ? 'SELL' : 'BUY') + ' XAUUSD about ' + g.entry.toFixed(2) + '\\nSL ' + g.sl.toFixed(2) + '\\nNo fixed target: stop moves in 1R steps. Close by 4am Malaysia time (3am in UK summer)');
     }
   }
   fs.writeFileSync('trades.json', JSON.stringify(trades, null, 1));
-  fs.writeFileSync('trades.md', '# Paper trades\\n\\n| Time | Side | Entry | SL | TP | Result |\\n|---|---|---|---|---|---|\\n' +
-    trades.filter(t => t.v === 2).map(t => '| ' + [t.t.slice(0, 16), t.sell ? 'Sell' : 'Buy', t.entry.toFixed(2), t.sl.toFixed(2), t.tp.toFixed(2), t.r == null ? 'open' : t.r + 'R'].join(' | ') + ' |').join('\\n') + '\\n');
+  fs.writeFileSync('trades.md', '# Paper trades\\n\\n| Time | Side | Entry | SL | Result |\\n|---|---|---|---|---|\\n' +
+    trades.filter(t => t.v === 3).map(t => '| ' + [t.t.slice(0, 16), t.sell ? 'Sell' : 'Buy', t.entry.toFixed(2), t.sl.toFixed(2), t.r == null ? 'open' : t.r + 'R'].join(' | ') + ' |').join('\\n') + '\\n');
   process.exit(0);
 })().catch(err => { console.error(err.message); process.exit(1) });`;
 eval(src + bot);

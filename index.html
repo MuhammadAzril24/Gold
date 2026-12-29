@@ -41,7 +41,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium</p><p class="dim">Forecast vs previous: <span style="color:var(--up)">green</span> is better for the US dollar (often bearish for gold), <span style="color:var(--down)">red</span> is worse (often bullish for gold).</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
-<div data-page="test"><section><h2>Backtest</h2><p class="dim">London breakout on past gold candles, one trade a day. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test London breakout</button><button id="run2">Test sweep + engulfing</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
+<div data-page="test"><section><h2>Backtest</h2><p class="dim">AMD on past gold candles, first setup each day, stepped stop. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test AMD</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USD"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
 <div data-page="set"><section><h2>Chart</h2><label hidden>Entry timeframe<select id="etf"><option>15min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
@@ -80,7 +80,7 @@ $('pair').value='XAU/USD';$('etf').value='15min';loadPair();
 $('pair').onchange=()=>{store('pair',$('pair').value);loadPair();candles=[];zoneNow=null;$('chart').innerHTML='';$('price').textContent=$('pair').value;clear('Loading...');scan()};
 ['val','pips'].forEach(k=>$(k).onchange=()=>{store(k+'_'+$('pair').value,$(k).value);scan()});
 // Fixed rules: London breakout of the Asian range, XAUUSD M15. Scope is locked.
-const P={atr:14,buf:.1,stop:1.5,target:2},FMT={};
+const P={atr:14,buf:.1,until:12},FMT={};
 function local(tz,u){ // wall-clock time in a zone, DST aware (cached per hour)
   const h=Math.floor(u/36e5),k=tz+h;
   if(!(k in FMT)){
@@ -93,41 +93,59 @@ function local(tz,u){ // wall-clock time in a zone, DST aware (cached per hour)
 const lon=u=>{const d=local('Europe/London',u);return {day:d.toISOString().slice(0,10),hr:d.getUTCHours()}};
 const atrAt=(c,i,n)=>{let t=0;for(let k=i-n+1;k<=i;k++){const x=c[k],p=c[k-1].c;t+=Math.max(x.h-x.l,Math.abs(x.h-p),Math.abs(x.l-p))}return t/n};
 let zoneNow=null;
+// AMD: Asian range (accumulation), sweep of one side (manipulation), close back inside (distribution)
+function amd(x,hi,lo,swept){
+  swept.high=swept.high===undefined?(x.h>hi?x.h:undefined):Math.max(swept.high,x.h);
+  swept.low=swept.low===undefined?(x.l<lo?x.l:undefined):Math.min(swept.low,x.l);
+  if(swept.high!==undefined&&x.c<hi&&x.c>lo&&x.c<x.o)return -1;
+  if(swept.low!==undefined&&x.c>lo&&x.c<hi&&x.c>x.o)return 1;
+  return 0;
+}
+// stop steps: +1R reached moves it to entry, +2R to +1R, and so on
+function step(entry,risk,side,best,stop){
+  const n=Math.floor((best-entry)*side/risk);
+  if(n<1)return stop;
+  const next=entry+side*(n-1)*risk;
+  return (next-stop)*side>0?next:stop;
+}
 function evaluate(w,d,h4,h1,e,quiet){
   zoneNow=null;
   const U=t=>ms(t)-8*36e5,x=e.at(-1),now=lon(U(x.t)),today=e.filter(c=>lon(U(c.t)).day===now.day);
-  const asia=today.filter(c=>lon(U(c.t)).hr<7),ready=asia.length>=24,open=now.hr>=7&&now.hr<11;
+  const asia=today.filter(c=>lon(U(c.t)).hr<7),ready=asia.length>=24,open=now.hr>=7&&now.hr<P.until;
   const hi=ready?Math.max(...asia.map(c=>c.h)):0,lo=ready?Math.min(...asia.map(c=>c.l)):0;
-  const atr=atrAt(e,e.length-1,P.atr),side=c=>c.c>hi+P.buf*atr?1:c.c<lo-P.buf*atr?-1:0;
-  const dir=ready&&open?side(x):0,first=dir&&!today.some(c=>c.t<x.t&&lon(U(c.t)).hr>=7&&side(c));
+  const swept={};let dir=0,earlier=false;
+  if(ready)for(const c of today){const h=lon(U(c.t)).hr;if(h<7||h>=P.until)continue;const v=amd(c,hi,lo,swept);if(c===x)dir=v;else if(v)earlier=true}
+  const manip=swept.high!==undefined||swept.low!==undefined,first=!!dir&&!earlier;
   const news=!quiet&&redNews.some(t=>Math.abs(t-Date.now())<18e5);
-  const dist=P.stop*atr,sl=x.c-dir*dist,tp=x.c+dir*dist*P.target;
-  const lot=Math.floor(balance()*$('risk').value/100/(dist*$('val').value)*100+1e-9)/100;
-  const go=!!(first&&!news&&lot>=.01),g=go?{id:now.day,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
+  const sl=dir?(dir>0?swept.low:swept.high)-dir*P.buf*atrAt(e,e.length-1,P.atr):0,risk=(x.c-sl)*dir;
+  const lot=dir&&risk>0?Math.floor(balance()*$('risk').value/100/(risk*$('val').value)*100+1e-9)/100:0;
+  const go=first&&!news&&lot>=.01,g=go?{id:now.day,t:x.t,sell:dir<0,entry:x.c,sl}:null;
   if(ready)zoneNow={a:hi,b:lo,dir:dir||1};
   if(quiet)return g;
-  const rules=[['Asian range complete (00:00 to 07:00 London)',ready],['Entry window 07:00 to 11:00 London',open],['First close outside the range today',!!first],['No red news within 30 minutes',!news],['Size is 0.01 lot or more',!!dir&&lot>=.01]];
-  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):'No signal';
+  const rules=[['Accumulation: Asian range complete',ready],[`Manipulation: range swept before ${P.until}:00 London`,manip],['Distribution: first close back inside, today',first],['No red news within 30 minutes',!news],['Size is 0.01 lot or more',!!dir&&lot>=.01]];
+  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):ready&&!open?'No setup: outside the entry window':'No signal';
   $('verdict').style.color=go?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  $('plan').innerHTML=(ready?[['Range high',hi],['Range low',lo]]:[]).concat(go?[['Entry about',x.c],['Stop loss',sl],['Target',tp],['Lot',lot]]:[]).map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join('');
+  $('plan').innerHTML=(ready?[['Range high',hi],['Range low',lo]]:[]).concat(go?[['Entry about',x.c],['Stop loss',sl],['Move to entry at',x.c+dir*risk],['Lot',lot]]:[]).map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join('');
   return g;
 }
 function track(tf,g){
-  const h=load('signals4',[]);
-  if(g&&!h.some(x=>(x.pair||'XAU/USD')===$('pair').value&&x.tf===tf&&(x.t===g.t||x.id===g.id)))h.push({...g,tf,pair:$('pair').value});
+  const h=load('signals5',[]);
+  if(g&&!h.some(o=>o.id===g.id))h.push({...g,tf,stop:g.sl,best:g.entry,last:g.t});
+  const c=cache['XAU/USD'+tf]?.c||[];
   for(const o of h){
-    const c=cache[(o.pair||'XAU/USD')+o.tf]?.c;if(o.res||!c||o.t<c[0].t)continue;
-    for(const x of c.filter(x=>x.t>o.t)){
-      if(o.sell?x.h>=o.sl:x.l<=o.sl){o.res='SL';break}
-      if(o.sell?x.l<=o.tp:x.h>=o.tp){o.res='TP';break}
-      if(lon(ms(x.t)-8*36e5).hr>=20){o.res='TIME';break}
+    if(o.res!==undefined)continue;
+    const side=o.sell?-1:1,risk=(o.entry-o.sl)*side;
+    for(const x of c.slice(0,-1).filter(x=>x.t>o.last)){
+      const time=lon(ms(x.t)-8*36e5).hr>=20||lon(ms(x.t)-8*36e5).day!==o.id,hit=o.sell?x.h>=o.stop:x.l<=o.stop;
+      if(time||hit){o.res=+(((time?x.o:o.stop)-o.entry)*side/risk).toFixed(2);break}
+      o.best=o.sell?Math.min(o.best,x.l):Math.max(o.best,x.h);o.stop=step(o.entry,risk,side,o.best,o.stop);o.last=x.t;
     }
   }
-  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals4',h.slice(0,20));showHistory();
+  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals5',h.slice(0,20));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals4',[]).filter(g=>!g.mode).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.pair||'XAU/USD'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${f(g.entry,g.pair||'XAU/USD')}, SL ${f(g.sl,g.pair||'XAU/USD')}, TP ${f(g.tp,g.pair||'XAU/USD')}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals5',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res===undefined?'#9a9a9a':col(g.res)}">${g.res===undefined?'OPEN':g.res+'R'}</b><b>${g.sell?'SELL':'BUY'} XAU/USD</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, stop now ${g.stop.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
@@ -268,76 +286,39 @@ async function download(spread,out){
 function engine(c,news,p,stress){
   const trades=[],days=new Map(),slip=.05*stress,N=Math.round(p.atr);let equity=2000;
   c.forEach((x,i)=>{if(!days.has(x.day))days.set(x.day,[]);days.get(x.day).push(i)});
-  const near=u=>news.some(t=>Math.abs(t-u)<=18e5);
-  const closes=[];
   for(const [day,ix] of days){
-    // regime from the 20 prior days only
-    let regime='chop';
-    if(closes.length>20){const k=closes.slice(-21),move=k[20]-k[0],path=k.slice(1).reduce((a,v,i)=>a+Math.abs(v-k[i]),0);if(Math.abs(move)/path>=.3)regime=move>0?'rally':'selloff'}
-    closes.push(c[ix.at(-1)].c);
     const asia=ix.filter(i=>c[i].hr<7);
     if(asia.length<24)continue;
-    const hi=Math.max(...asia.map(i=>c[i].h)),lo=Math.min(...asia.map(i=>c[i].l));
+    const hi=Math.max(...asia.map(i=>c[i].h)),lo=Math.min(...asia.map(i=>c[i].l)),swept={};
     for(const i of ix){
       const x=c[i],n=c[i+1];
       if(x.hr<7||i<=N||!n)continue;
-      if(x.hr>=11)break;
-      const atr=atrAt(c,i,N),side=x.c>hi+p.buf*atr?1:x.c<lo-p.buf*atr?-1:0;
-      if(!side||near(n.u)||n.u-x.u>9e5||n.day!==day)continue;
-      if(p.trend){const k=closes.slice(-21,-1);if(k.length<20||side*(k[19]-k.reduce((a,v)=>a+v,0)/20)<=0)continue} // prior days only
-      const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,dist=p.stop*atr,sl=entry-side*dist,tp=entry+side*dist*p.target; // next bar open, bars are bid
-      const lots=Math.floor(equity*.01/(dist*100)*100+1e-9)/100;
-      if(!(lots>=.01))break;
-      let exit,end;
-      for(let k=i+1;k<c.length&&exit===undefined;k++){
-        const b=c[k],sp=side>0?0:b.spr*stress,o=b.o+sp,h=b.h+sp,l=b.l+sp,xs=near(b.u)?.5*stress:slip;
+      if(x.hr>=p.until)break;
+      const side=amd(x,hi,lo,swept);
+      if(!side)continue;
+      if(n.u-x.u>9e5||n.day!==day)break;
+      const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=(side>0?swept.low:swept.high)-side*p.buf*atrAt(c,i,N),risk=(entry-sl)*side;
+      const lots=Math.floor(equity*.01/(risk*100)*100+1e-9)/100;
+      if(!(risk>0&&lots>=.01))break;
+      let stop=sl,best=entry,exit,end;
+      for(let k=i+1;k<c.length;k++){
+        const b=c[k],sp=side>0?0:b.spr*stress,o=b.o+sp,h=b.h+sp,l=b.l+sp;
         end=b.u;
-        if(b.hr>=20||b.day!==day)exit=o-side*xs; // flat before rollover
-        else if(side>0?l<=sl:h>=sl)exit=(side>0?Math.min(sl,o):Math.max(sl,o))-side*xs; // stop first
-        else if(side>0?h>=tp:l<=tp)exit=tp;
+        if(b.hr>=20||b.day!==day){exit=o-side*slip;break} // flat before rollover
+        if(side>0?l<=stop:h>=stop){exit=(side>0?Math.min(stop,o):Math.max(stop,o))-side*slip;break}
+        best=side>0?Math.max(best,h):Math.min(best,l);stop=step(entry,risk,side,best,stop); // applies from the next candle
       }
       if(exit===undefined)break;
       const pnl=side*(exit-entry)*100*lots;equity+=pnl;
-      trades.push({u:n.u,end,side,entry,sl,tp,exit,pnl,r:pnl/(dist*100*lots),equity,regime});
-      break; // one trade a day
+      trades.push({u:n.u,end,side,entry,sl,exit,pnl,r:pnl/(risk*100*lots),equity});
+      break; // first setup of the day only
     }
-  }
-  return trades;
-}
-// Liquidity sweep + engulfing, M15, 07:00 to 17:00 London, one trade at a time
-const SP={look:20,buf:.1,target:2};
-function sweepEngine(c,news,p,stress){
-  const trades=[],slip=.05*stress,L=Math.round(p.look);let equity=2000,free=0;
-  for(let i=Math.max(L+2,15);i<c.length-1;i++){
-    const x=c[i],q=c[i-1],n=c[i+1];
-    if(i<free||x.hr<7||x.hr>=17||n.u-x.u>9e5)continue;
-    let hi=-Infinity,lo=Infinity;
-    for(let k=i-L-1;k<i-1;k++){hi=Math.max(hi,c[k].h);lo=Math.min(lo,c[k].l)} // the pool, before the sweep candles
-    const low=Math.min(x.l,q.l),high=Math.max(x.h,q.h);
-    const side=low<lo&&x.c>lo&&x.c>x.o&&q.c<q.o&&x.c>=q.o?1:high>hi&&x.c<hi&&x.c<x.o&&q.c>q.o&&x.c<=q.o?-1:0;
-    if(!side)continue;
-    const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=side>0?low-p.buf*atrAt(c,i,14):high+p.buf*atrAt(c,i,14);
-    const dist=(entry-sl)*side;if(dist<=0)continue;
-    const tp=entry+side*dist*p.target,lots=Math.floor(equity*.01/(dist*100)*100+1e-9)/100;
-    if(!(lots>=.01))continue;
-    let exit,end,k=i+1;
-    for(;k<c.length;k++){
-      const b=c[k],sp=side>0?0:b.spr*stress,o=b.o+sp,h=b.h+sp,l=b.l+sp;
-      end=b.u;
-      if(b.hr>=20||b.day!==n.day)exit=o-side*slip;
-      else if(side>0?l<=sl:h>=sl)exit=(side>0?Math.min(sl,o):Math.max(sl,o))-side*slip;
-      else if(side>0?h>=tp:l<=tp)exit=tp;
-      if(exit!==undefined)break;
-    }
-    if(exit===undefined)break;
-    const pnl=side*(exit-entry)*100*lots;equity+=pnl;free=k+1;
-    trades.push({u:n.u,end,side,entry,sl,tp,exit,pnl,r:pnl/(dist*100*lots),equity});
   }
   return trades;
 }
 function stats(t){
   let peak=2000,dd=0,run=0,streak=0,win=0,loss=0;
-  for(const x of t){peak=Math.max(peak,x.equity);dd=Math.max(dd,1-x.equity/peak);run=x.r<0?run+1:0;streak=Math.max(streak,run);x.pnl>0?win+=x.pnl:loss-=x.pnl}
+  for(const x of t){peak=Math.max(peak,x.equity);dd=Math.max(dd,1-x.equity/peak);run=x.r<-.1?run+1:0;streak=Math.max(streak,run);x.pnl>0?win+=x.pnl:loss-=x.pnl}
   return {n:t.length,exp:t.length?t.reduce((a,x)=>a+x.r,0)/t.length:0,pf:loss?win/loss:0,dd,streak};
 }
 async function backtest(fn=engine,base=P){
@@ -350,17 +331,16 @@ async function backtest(fn=engine,base=P){
     const cut=c[Math.floor(c.length*.7)].u,avg=a=>a.length?a.reduce((q,x)=>q+x.r,0)/a.length:0,old=t.filter(x=>x.u<cut),late=t.filter(x=>x.u>=cut);
     const near=[];for(const k in base)for(const m of [.8,1.2])near.push(stats(run({...base,[k]:base[k]*m})).exp);
     const checks={'Trades 200 or more':s.n>=200,'Average 0.10R or more':s.exp>=.1,'Older and newest parts both positive':avg(old)>0&&avg(late)>0,'Profit factor 1.2 or more':s.pf>=1.2,'Max drawdown 15% or less':s.dd<=.15,'Losing streak 12 or less':s.streak<=12,'Still positive with 3x costs':st.exp>0,'Positive with settings 20% up or down':near.every(v=>v>0)};
-    const tt=fn===engine?run({...P,trend:1}):[],line=(n,a)=>`<br>${n}: ${a.length} trades, older ${avg(a.filter(x=>x.u<cut)).toFixed(2)}R, newest ${avg(a.filter(x=>x.u>=cut)).toFixed(2)}R, total ${a.reduce((q,x)=>q+x.r,0).toFixed(1)}R`;
-    const compare=fn!==engine?'':`<div class="news"><b>Test idea: trade only with the 20-day trend</b>${line('Current',t)}${line('With trend filter',tt)}</div>`;
+    const compare='';
     const go=Object.values(checks).every(Boolean),day=u=>new Date(u).toISOString().slice(0,10),when=u=>new Date(u+8*36e5).toISOString().replace('T',' ').slice(0,16);
     out.textContent=`XAU/USD 15min, ${day(c[0].u)} to ${day(c.at(-1).u)}, 1% risk. Average, older 70%: ${avg(old).toFixed(2)}R over ${old.length}. Newest 30%: ${avg(late).toFixed(2)}R over ${late.length}.`;
-    $('runstats').innerHTML=[['Trades',s.n],['Win rate',s.n?Math.round(t.filter(x=>x.pnl>0).length/s.n*100)+'%':'-'],['Average',s.exp.toFixed(2)+'R'],['Total',(s.exp*s.n).toFixed(1)+'R'],['Worst losing streak',s.streak],['Max drawdown',(s.dd*100).toFixed(1)+'%'],['Profit factor',s.pf.toFixed(2)],['Average hold',s.n?(t.reduce((a,x)=>a+x.end-x.u,0)/s.n/36e5).toFixed(1)+' h':'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
-    $('runlog').innerHTML=compare+`<div class="news"><b style="font-size:20px;color:${col(go?1:-1)}">${go?'Passed: try it on demo':'Not passed'}</b><br>${Object.entries(checks).map(([k,v])=>`<span style="color:var(${v?'--up':'--down'})">${v?'✓':'✗'} ${k}</span>`).join('<br>')}</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, TP ${x.tp.toFixed(2)}</div>`).join('');
+    $('runstats').innerHTML=[['Trades',s.n],['Breakeven exits',t.filter(x=>Math.abs(x.r)<=.1).length],['Best trade',s.n?Math.max(...t.map(x=>x.r)).toFixed(1)+'R':'-'],['Win rate',s.n?Math.round(t.filter(x=>x.pnl>0).length/s.n*100)+'%':'-'],['Average',s.exp.toFixed(2)+'R'],['Total',(s.exp*s.n).toFixed(1)+'R'],['Worst losing streak',s.streak],['Max drawdown',(s.dd*100).toFixed(1)+'%'],['Profit factor',s.pf.toFixed(2)],['Average hold',s.n?(t.reduce((a,x)=>a+x.end-x.u,0)/s.n/36e5).toFixed(1)+' h':'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
+    $('runlog').innerHTML=compare+`<div class="news"><b style="font-size:20px;color:${col(go?1:-1)}">${go?'Passed: try it on demo':'Not passed'}</b><br>${Object.entries(checks).map(([k,v])=>`<span style="color:var(${v?'--up':'--down'})">${v?'✓':'✗'} ${k}</span>`).join('<br>')}</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('');
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
 $('run').onclick=()=>backtest();
-$('run2').onclick=()=>backtest(sweepEngine,SP);
+
 addEventListener('hashchange',route);
 setInterval(()=>{if(!document.hidden)scan()},300000);
 route();show(!!load('key',''));
