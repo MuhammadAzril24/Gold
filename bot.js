@@ -22,12 +22,12 @@ const bot = `
   const trades = fs.existsSync('trades.json') ? JSON.parse(fs.readFileSync('trades.json')) : [];
   await news();
   const e = (await get('15min')).slice(0, -1), U = t => ms(t) - 8 * 36e5;
-  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') await notify('Gold Desk bot is working (AMD). XAUUSD ' + e.at(-1).c.toFixed(2));
+  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') await notify('Gold Desk bot is working (SMC). XAUUSD ' + e.at(-1).c.toFixed(2));
   const open = trades.find(t => t.v === 3 && t.r == null);
   if (open) {
     const dir = open.sell ? -1 : 1, risk = (open.entry - open.sl) * dir;
     for (const x of e.filter(x => x.t > open.last)) {
-      const time = lon(U(x.t)).hr >= 20 || lon(U(x.t)).day !== open.id, hit = open.sell ? x.h >= open.stop : x.l <= open.stop;
+      const time = lon(U(x.t)).hr >= 20 || lon(U(x.t)).day !== lon(U(open.t)).day, hit = open.sell ? x.h >= open.stop : x.l <= open.stop;
       if (time || hit) {
         open.r = +(((time ? x.o : open.stop) - open.entry) * dir / risk).toFixed(2);
         await notify((time ? 'CLOSE NOW (end of day) ' : 'Stop hit, trade closed ') + open.r + 'R');

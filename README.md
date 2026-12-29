@@ -12,12 +12,12 @@ A trading dashboard for gold, Bitcoin and major forex pairs, with an optional MT
 - **Calendar and Journal:** daily profit and loss from trades you enter
 - **Settings:** timeframes, risk, maximum stop and more
 
-## Strategy (AMD, XAUUSD M15)
+## Strategy (SMC, XAUUSD M15)
 
-Accumulation: Asian range 00:00-07:00 London. Manipulation: one side is swept before 12:00.
-Distribution: enter on the first M15 close back inside. Stop beyond the sweep.
-No fixed target: at +1R the stop goes to entry, at +2R to +1R, and so on. Flat by 20:00 London.
-**Unproven:** pass the Backtest tab before any trade.
+Swing structure (50 candles) sets the trend. Internal structure breaks (5 candles) mark order blocks.
+Enter when price retests an unbroken order block and closes with the trend, 07:00-17:00 London.
+Stop beyond the block. At +1R the stop goes to entry, at +2R to +1R, and so on. Flat by 20:00 London.
+Own rules inspired by LuxAlgo's indicator. **Unproven.**
 
 ## Setup
 
