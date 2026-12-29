@@ -249,11 +249,11 @@ async function news(){
   }catch(e){$('news').textContent='Could not load news. Check that the Update news workflow has run.'}
 }
 news();setInterval(news,36e5);
-// about 15 months of M15 candles, in 6 requests of 5000
+// up to about 3 years of M15 candles, in 16 requests of 5000
 async function download(spread,out){
   const bars=new Map();let end='';
-  for(let page=1;page<=6;page++){
-    out.textContent=`Downloading candles ${page} of 6...`;
+  for(let page=1;page<=16;page++){
+    out.textContent=`Downloading candles ${page} of 16...`;
     const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=15min&outputsize=5000&timezone=UTC${end}&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
     if(!j.values){
       if(/credits/i.test(j.message||'')){out.textContent='Free data limit reached, waiting 1 minute...';await new Promise(r=>setTimeout(r,61000));page--;continue}
