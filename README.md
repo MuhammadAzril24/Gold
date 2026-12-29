@@ -12,13 +12,11 @@ A trading dashboard for gold, Bitcoin and major forex pairs, with an optional MT
 - **Calendar and Journal:** daily profit and loss from trades you enter
 - **Settings:** timeframes, risk, maximum stop and more
 
-## Strategy (Malaysian SNR)
+## Strategy (London breakout, XAUUSD M15)
 
-1. **Storyline:** the latest daily rejection or breakout of a level.
-2. **Level:** a fresh 4H or 1H level (candle close at a turn) on the storyline side.
-3. **Entry:** a 15M or 5M candle that touches the level, closes back and engulfs.
-4. **Exit:** stop beyond the last two candles, target the next opposite level (or 2R).
-5. **Size:** fixed risk per trade, minimum 0.01 lot, no trade above 10% risk.
+Asian range 00:00-07:00 London. First M15 close outside it (by 0.1 ATR) between 07:00 and 11:00.
+Stop 1.5 ATR, target 2R, flat by 20:00 London, one trade a day, no entry near red news.
+**Unproven:** pass the Backtest tab before any trade.
 
 ## Setup
 
