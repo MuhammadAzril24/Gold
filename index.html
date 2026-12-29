@@ -107,6 +107,17 @@ function story(d){
   return dir;
 }
 let zoneNow=null,funnel=null,memo={};
+const FILTERS={trend:'1h EMA 50 trend',line:'1h trendline',session:'3pm to midnight',power:'Strong entry candle',rr:'Target at least 2R'};
+function flags(h1,e,dir,dist,tp){
+  const x=e.at(-1),h=h1.slice(-150),ema=h.reduce((a,c,i)=>i?a+(c.c-a)*2/51:c.c,0);
+  // trendline: through the last two 1h swing lows (buy) or highs (sell)
+  const v=c=>dir>0?c.l:-c.h,p=[];
+  for(let i=h.length-4;i>=3&&p.length<2;i--)if(h.slice(i-3,i+4).every(c=>v(c)>=v(h[i])))p.push({i,y:v(h[i])});
+  let line=false;
+  if(p.length===2){const [b,a]=p,m=(b.y-a.y)/(b.i-a.i);line=m>0&&x.c*dir>b.y+m*(h.length-b.i)}
+  const avg=e.slice(-15,-1).reduce((t,c)=>t+c.h-c.l,0)/14;
+  return {trend:(x.c-ema)*dir>0,line,session:new Date(ms(x.t)+parseInt($('etf').value)*6e4).getUTCHours()>=15,power:x.h-x.l>=avg*1.3,rr:(tp-x.c)*dir>=dist*2};
+}
 function evaluate(w,d,h4,h1,e,quiet){
   zoneNow=null;
   const key=$('pair').value+d.at(-1).t+d.length;
@@ -131,13 +142,14 @@ function evaluate(w,d,h4,h1,e,quiet){
     zoneNow={a:z.p+buf,b:z.p-buf,dir};
   }
   const rules=[[`Daily storyline: ${dir>0?'Bullish':dir<0?'Bearish':'Unclear'}`,!!dir],[z?`Fresh ${z.tf} level at ${f(z.p)}`:'Fresh 4h or 1h level',!!z],['Rejection and engulfing close',engulf],['Stop within limit',fit],[`Risk ${used.toFixed(1)}% (limit 10%)`,lot>0&&used<=10]];
-  const go=rules.every(r=>r[1]),g=go?{id:z.tf+dir+z.p,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
-  if(quiet){if(funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(engulf){funnel[3]++;if(fit){funnel[4]++;if(go)funnel[5]++}}}}}return g}
-  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 5`;
-  $('verdict').style.color=go?col(dir):'';
+  const go=rules.every(r=>r[1]),fl=go?flags(h1,e,dir,(x.c-sl)*dir,tp):{},on=load('filters',[]),g=go?{id:z.tf+dir+z.p,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
+  if(quiet){if(funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(engulf){funnel[3]++;if(fit){funnel[4]++;if(go)funnel[5]++}}}}}return g&&{...g,fl}}
+  const pass=on.every(k=>fl[k]);on.forEach(k=>rules.push(['Filter: '+FILTERS[k],!!fl[k]]));
+  $('verdict').textContent=go&&pass?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of ${rules.length}`;
+  $('verdict').style.color=go&&pass?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
   $('plan').innerHTML=z?`<div style="background:${dir<0?'#ff4d4255':'#2fd68a55'};grid-column:1/-1">${dir<0?'Sell':'Buy'} level<b>${f(z.p)}</b></div>`+[['Entry',x.c],['Stop loss',sl],['Target',tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
-  return g;
+  return pass?g:null;
 }
 function track(tf,g){
   const h=load('signals3',[]);
@@ -293,19 +305,27 @@ function trail(c,i,g,cost){
     if((best-g.entry)*dir>=start*risk){const next=best-dir*gap*risk;if((next-stop)*dir>0)stop=next}
   }
 }
+function simulate(cands,e,set,cost){
+  const done=[],used=new Set();let free=0;
+  for(const c of cands){
+    if(c.i<free||used.has(c.id)||!set.every(k=>c.fl[k]))continue;
+    used.add(c.id);free=e.length;
+    const risk=Math.abs(c.entry-c.sl);
+    for(let k=c.i+1;k<e.length;k++){
+      const x=e[k],stop=c.sell?x.h>=c.sl:x.l<=c.sl,win=c.sell?x.l<=c.tp:x.h>=c.tp;
+      if(stop||win){done.push({...c,end:x.t,r:(stop?-1:Math.abs(c.tp-c.entry)/risk)-cost/risk,tr:trail(e,c.i,c,cost)});free=k+1;break}
+    }
+  }
+  return done;
+}
 async function backtest(){
-  const out=$('runout'),btn=$('run'),pair=$('pair').value,etf=$('etf').value,cost=$('spread').value*PAIRS[pair][0],done=[],used=new Set();
+  const out=$('runout'),btn=$('run'),pair=$('pair').value,etf=$('etf').value,cost=$('spread').value*PAIRS[pair][0],cands=[];
   btn.disabled=true;out.textContent='Downloading candles...';funnel=[0,0,0,0,0,0];$('runstats').innerHTML=$('runlog').innerHTML='';
   try{
     const [d,h1,e]=await Promise.all([pastCandles(pair,"1day",2000),pastCandles(pair,"1h",5000),pastCandles(pair,etf,5000)]);
-    let open,hour,D,W,H1,H4,di=0,hi=0,first='';
+    let hour,D,W,H1,H4,di=0,hi=0,first='';
     for(let i=120;i<e.length;i++){
       const x=e[i];
-      if(open){
-        const stop=open.sell?x.h>=open.sl:x.l<=open.sl,win=open.sell?x.l<=open.tp:x.h>=open.tp;
-        if(stop||win){open.end=x.t;const risk=Math.abs(open.entry-open.sl);open.r=(stop?-1:Math.abs(open.tp-open.entry)/risk)-cost/risk;done.push(open);open=null}
-        continue;
-      }
       if(x.t.slice(0,13)!==hour){ // only candles already closed at this time
         hour=x.t.slice(0,13);
         while(di<d.length&&d[di].t.slice(0,10)<x.t.slice(0,10))di++;
@@ -316,9 +336,10 @@ async function backtest(){
       if(H1.length<200||W.length<20)continue;
       first=first||x.t;
       const keep=zoneNow,slice=e.slice(i-119,i+1),g=evaluate(W,D,H4,H1,slice,true);zoneNow=keep;
-      if(g&&!used.has(g.id)){used.add(g.id);g.tr=trail(e,i,g,cost);open=g}
+      if(g)cands.push({...g,i});
       if(i%100===0){out.textContent=`Testing ${Math.round(i/e.length*100)}%`;await new Promise(r=>setTimeout(r))}
     }
+    const done=simulate(cands,e,load('filters',[]),cost);
     let total=0,peak=0,dd=0,streak=0,worst=0;
     for(const t of done){total+=t.r;peak=Math.max(peak,total);dd=Math.max(dd,peak-total);streak=t.r<0?streak+1:0;worst=Math.max(worst,streak)}
     const n=done.length,wins=done.filter(t=>t.r>0).length;
@@ -330,6 +351,18 @@ async function backtest(){
     $('runstats').innerHTML=[['Trades',n],['Win rate',n?Math.round(wins/n*100)+'%':'-'],['Average',n?(total/n).toFixed(2)+'R':'-'],['Total',total.toFixed(1)+'R'],['Worst losing streak',worst],['Max drawdown',dd.toFixed(1)+'R'],['Average hold',n?hrs(done.reduce((a,t)=>a+ms(t.end)-ms(t.t),0)/n):'-'],['Longest hold',n?hrs(Math.max(...done.map(t=>ms(t.end)-ms(t.t)))):'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
     $('runlog').innerHTML=done.slice(-20).reverse().map(t=>`<div class="news"><b style="float:right;color:${col(t.r)}">${t.r>0?'TP':'SL'}</b><b>${t.sell?'SELL':'BUY'}</b><div class="dim">${t.t.slice(0,16)}</div>Entry ${f(t.entry)}, SL ${f(t.sl)}, TP ${f(t.tp)}</div>`).join('');
     $('runlog').innerHTML=compare+`<div class="news"><b>Where candles drop out</b>${['Candles checked','Storyline clear','Fresh level exists','Rejection and engulfing','Stop within limit','Risk within limit'].map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
+    // try every filter combination: choose on the older 70%, check on the newest 30%
+    const keys=Object.keys(FILTERS),avg=a=>a.length?a.reduce((q,t)=>q+t.r,0)/a.length:0;
+    let best;
+    for(let m=0;m<32;m++){
+      const set=keys.filter((k,i)=>m>>i&1),all=simulate(cands,e,set,cost),old=all.filter(t=>t.t<cutAt);
+      if(old.length>=30&&(!best||avg(old)>best.a))best={set,a:avg(old),n:old.length,late:all.filter(t=>t.t>=cutAt)};
+      await new Promise(r=>setTimeout(r));
+    }
+    const good=best&&best.a>=.1&&best.late.length>=15&&avg(best.late)>0;
+    $('runlog').innerHTML=`<div class="news"><b>Best of 32 filter combinations</b><p>${best?`${best.set.map(k=>FILTERS[k]).join(', ')||'No filters'}<br>Older: ${best.a.toFixed(2)}R over ${best.n}. Newest: ${avg(best.late).toFixed(2)}R over ${best.late.length}.<br><b>${good?'Passed. Test it on demo.':'Failed: not profitable enough on both parts.'}</b>`:'No combination has 30 older trades.'}</p>${good?'<button id="use">Use these filters</button> ':''}<button id="nofilter">Clear filters</button></div>`+$('runlog').innerHTML;
+    if(good)$('use').onclick=()=>{store('filters',best.set);out.textContent='Filters applied to live signals.';scan()};
+    $('nofilter').onclick=()=>{store('filters',[]);out.textContent='Filters cleared.';scan()};
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
