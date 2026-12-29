@@ -41,7 +41,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium</p><p class="dim">Forecast vs previous: <span style="color:var(--up)">green</span> is better for the US dollar (often bearish for gold), <span style="color:var(--down)">red</span> is worse (often bullish for gold).</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
-<div data-page="test"><section><h2>Backtest</h2><p class="dim">London breakout on past gold candles, one trade a day. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><button id="run">Run backtest</button><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
+<div data-page="test"><section><h2>Backtest</h2><p class="dim">London breakout on past gold candles, one trade a day. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test London breakout</button><button id="run2">Test sweep + engulfing</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USD"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
 <div data-page="set"><section><h2>Chart</h2><label hidden>Entry timeframe<select id="etf"><option>15min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
@@ -304,23 +304,54 @@ function engine(c,news,p,stress){
   }
   return trades;
 }
+// Liquidity sweep + engulfing, M15, 07:00 to 17:00 London, one trade at a time
+const SP={look:20,buf:.1,target:2};
+function sweepEngine(c,news,p,stress){
+  const trades=[],slip=.05*stress,L=Math.round(p.look);let equity=2000,free=0;
+  for(let i=Math.max(L+2,15);i<c.length-1;i++){
+    const x=c[i],q=c[i-1],n=c[i+1];
+    if(i<free||x.hr<7||x.hr>=17||n.u-x.u>9e5)continue;
+    let hi=-Infinity,lo=Infinity;
+    for(let k=i-L-1;k<i-1;k++){hi=Math.max(hi,c[k].h);lo=Math.min(lo,c[k].l)} // the pool, before the sweep candles
+    const low=Math.min(x.l,q.l),high=Math.max(x.h,q.h);
+    const side=low<lo&&x.c>lo&&x.c>x.o&&q.c<q.o&&x.c>=q.o?1:high>hi&&x.c<hi&&x.c<x.o&&q.c>q.o&&x.c<=q.o?-1:0;
+    if(!side)continue;
+    const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=side>0?low-p.buf*atrAt(c,i,14):high+p.buf*atrAt(c,i,14);
+    const dist=(entry-sl)*side;if(dist<=0)continue;
+    const tp=entry+side*dist*p.target,lots=Math.floor(equity*.01/(dist*100)*100+1e-9)/100;
+    if(!(lots>=.01))continue;
+    let exit,end,k=i+1;
+    for(;k<c.length;k++){
+      const b=c[k],sp=side>0?0:b.spr*stress,o=b.o+sp,h=b.h+sp,l=b.l+sp;
+      end=b.u;
+      if(b.hr>=20||b.day!==n.day)exit=o-side*slip;
+      else if(side>0?l<=sl:h>=sl)exit=(side>0?Math.min(sl,o):Math.max(sl,o))-side*slip;
+      else if(side>0?h>=tp:l<=tp)exit=tp;
+      if(exit!==undefined)break;
+    }
+    if(exit===undefined)break;
+    const pnl=side*(exit-entry)*100*lots;equity+=pnl;free=k+1;
+    trades.push({u:n.u,end,side,entry,sl,tp,exit,pnl,r:pnl/(dist*100*lots),equity});
+  }
+  return trades;
+}
 function stats(t){
   let peak=2000,dd=0,run=0,streak=0,win=0,loss=0;
   for(const x of t){peak=Math.max(peak,x.equity);dd=Math.max(dd,1-x.equity/peak);run=x.r<0?run+1:0;streak=Math.max(streak,run);x.pnl>0?win+=x.pnl:loss-=x.pnl}
   return {n:t.length,exp:t.length?t.reduce((a,x)=>a+x.r,0)/t.length:0,pf:loss?win/loss:0,dd,streak};
 }
-async function backtest(){
+async function backtest(fn=engine,base=P){
   const out=$('runout'),btn=$('run');
   btn.disabled=true;$('runstats').innerHTML=$('runlog').innerHTML='';
   try{
     const c=await download(Math.max(+$('spread').value*.1,0),out);
     out.textContent='Testing...';await new Promise(r=>setTimeout(r,30));
-    const run=(p,k=1)=>engine(c,[],p,k),t=run(P),s=stats(t),st=stats(run(P,3));
+    const run=(p,k=1)=>fn(c,[],p,k),t=run(base),s=stats(t),st=stats(run(base,3));
     const cut=c[Math.floor(c.length*.7)].u,avg=a=>a.length?a.reduce((q,x)=>q+x.r,0)/a.length:0,old=t.filter(x=>x.u<cut),late=t.filter(x=>x.u>=cut);
-    const near=[];for(const k in P)for(const m of [.8,1.2])near.push(stats(run({...P,[k]:P[k]*m})).exp);
+    const near=[];for(const k in base)for(const m of [.8,1.2])near.push(stats(run({...base,[k]:base[k]*m})).exp);
     const checks={'Trades 200 or more':s.n>=200,'Average 0.10R or more':s.exp>=.1,'Older and newest parts both positive':avg(old)>0&&avg(late)>0,'Profit factor 1.2 or more':s.pf>=1.2,'Max drawdown 15% or less':s.dd<=.15,'Losing streak 12 or less':s.streak<=12,'Still positive with 3x costs':st.exp>0,'Positive with settings 20% up or down':near.every(v=>v>0)};
-    const tt=run({...P,trend:1}),line=(n,a)=>`<br>${n}: ${a.length} trades, older ${avg(a.filter(x=>x.u<cut)).toFixed(2)}R, newest ${avg(a.filter(x=>x.u>=cut)).toFixed(2)}R, total ${a.reduce((q,x)=>q+x.r,0).toFixed(1)}R`;
-    const compare=`<div class="news"><b>Test idea: trade only with the 20-day trend</b>${line('Current',t)}${line('With trend filter',tt)}</div>`;
+    const tt=fn===engine?run({...P,trend:1}):[],line=(n,a)=>`<br>${n}: ${a.length} trades, older ${avg(a.filter(x=>x.u<cut)).toFixed(2)}R, newest ${avg(a.filter(x=>x.u>=cut)).toFixed(2)}R, total ${a.reduce((q,x)=>q+x.r,0).toFixed(1)}R`;
+    const compare=fn!==engine?'':`<div class="news"><b>Test idea: trade only with the 20-day trend</b>${line('Current',t)}${line('With trend filter',tt)}</div>`;
     const go=Object.values(checks).every(Boolean),day=u=>new Date(u).toISOString().slice(0,10),when=u=>new Date(u+8*36e5).toISOString().replace('T',' ').slice(0,16);
     out.textContent=`XAU/USD 15min, ${day(c[0].u)} to ${day(c.at(-1).u)}, 1% risk. Average, older 70%: ${avg(old).toFixed(2)}R over ${old.length}. Newest 30%: ${avg(late).toFixed(2)}R over ${late.length}.`;
     $('runstats').innerHTML=[['Trades',s.n],['Win rate',s.n?Math.round(t.filter(x=>x.pnl>0).length/s.n*100)+'%':'-'],['Average',s.exp.toFixed(2)+'R'],['Total',(s.exp*s.n).toFixed(1)+'R'],['Worst losing streak',s.streak],['Max drawdown',(s.dd*100).toFixed(1)+'%'],['Profit factor',s.pf.toFixed(2)],['Average hold',s.n?(t.reduce((a,x)=>a+x.end-x.u,0)/s.n/36e5).toFixed(1)+' h':'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
@@ -329,6 +360,7 @@ async function backtest(){
   btn.disabled=false;
 }
 $('run').onclick=()=>backtest();
+$('run2').onclick=()=>backtest(sweepEngine,SP);
 addEventListener('hashchange',route);
 setInterval(()=>{if(!document.hidden)scan()},300000);
 route();show(!!load('key',''));
