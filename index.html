@@ -270,8 +270,8 @@ news();setInterval(news,36e5);
 // up to about 3 years of M15 candles, in 16 requests of 5000
 async function download(spread,out){
   const bars=new Map();let end='';
-  for(let page=1;page<=16;page++){
-    out.textContent=`Downloading candles ${page} of 16...`;
+  for(let page=1;page<=1;page++){
+    out.textContent='Downloading candles...';
     const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=15min&outputsize=5000&timezone=UTC${end}&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
     if(!j.values){
       if(/credits/i.test(j.message||'')){out.textContent='Free data limit reached, waiting 1 minute...';await new Promise(r=>setTimeout(r,61000));page--;continue}
@@ -325,7 +325,10 @@ async function backtest(fn=engine,base=P){
   const out=$('runout'),btn=$('run');
   btn.disabled=true;$('runstats').innerHTML=$('runlog').innerHTML='';
   try{
-    const c=await download(Math.max(+$('spread').value*.1,0),out);
+    const all=await download(Math.max(+$('spread').value*.1,0),out);
+    // last 20 trading days (days with a full Asian session)
+    const asian={};for(const x of all)if(x.hr<7)asian[x.day]=(asian[x.day]||0)+1;
+    const days=Object.keys(asian).filter(d=>asian[d]>=24).sort().slice(-20),c=all.filter(x=>x.day>=days[0]);
     out.textContent='Testing...';await new Promise(r=>setTimeout(r,30));
     const run=(p,k=1)=>fn(c,[],p,k),t=run(base),s=stats(t),st=stats(run(base,3));
     const cut=c[Math.floor(c.length*.7)].u,avg=a=>a.length?a.reduce((q,x)=>q+x.r,0)/a.length:0,old=t.filter(x=>x.u<cut),late=t.filter(x=>x.u>=cut);
@@ -333,9 +336,9 @@ async function backtest(fn=engine,base=P){
     const checks={'Trades 200 or more':s.n>=200,'Average 0.10R or more':s.exp>=.1,'Older and newest parts both positive':avg(old)>0&&avg(late)>0,'Profit factor 1.2 or more':s.pf>=1.2,'Max drawdown 15% or less':s.dd<=.15,'Losing streak 12 or less':s.streak<=12,'Still positive with 3x costs':st.exp>0,'Positive with settings 20% up or down':near.every(v=>v>0)};
     const compare='';
     const go=Object.values(checks).every(Boolean),day=u=>new Date(u).toISOString().slice(0,10),when=u=>new Date(u+8*36e5).toISOString().replace('T',' ').slice(0,16);
-    out.textContent=`XAU/USD 15min, ${day(c[0].u)} to ${day(c.at(-1).u)}, 1% risk. Average, older 70%: ${avg(old).toFixed(2)}R over ${old.length}. Newest 30%: ${avg(late).toFixed(2)}R over ${late.length}.`;
+    out.textContent=`XAU/USD 15min, ${day(c[0].u)} to ${day(c.at(-1).u)}, 1% risk. Last 20 trading days.`;
     $('runstats').innerHTML=[['Trades',s.n],['Breakeven exits',t.filter(x=>Math.abs(x.r)<=.1).length],['Best trade',s.n?Math.max(...t.map(x=>x.r)).toFixed(1)+'R':'-'],['Win rate',s.n?Math.round(t.filter(x=>x.pnl>0).length/s.n*100)+'%':'-'],['Average',s.exp.toFixed(2)+'R'],['Total',(s.exp*s.n).toFixed(1)+'R'],['Worst losing streak',s.streak],['Max drawdown',(s.dd*100).toFixed(1)+'%'],['Profit factor',s.pf.toFixed(2)],['Average hold',s.n?(t.reduce((a,x)=>a+x.end-x.u,0)/s.n/36e5).toFixed(1)+' h':'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
-    $('runlog').innerHTML=compare+`<div class="news"><b style="font-size:20px;color:${col(go?1:-1)}">${go?'Passed: try it on demo':'Not passed'}</b><br>${Object.entries(checks).map(([k,v])=>`<span style="color:var(${v?'--up':'--down'})">${v?'✓':'✗'} ${k}</span>`).join('<br>')}</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('');
+    $('runlog').innerHTML=`<div class="news"><b>Last 20 trading days</b><br>Too few trades to judge whether the method works.</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('');
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
