@@ -284,6 +284,7 @@ function engine(c,news,p,stress){
       if(x.hr>=11)break;
       const atr=atrAt(c,i,N),side=x.c>hi+p.buf*atr?1:x.c<lo-p.buf*atr?-1:0;
       if(!side||near(n.u)||n.u-x.u>9e5||n.day!==day)continue;
+      if(p.trend){const k=closes.slice(-21,-1);if(k.length<20||side*(k[19]-k.reduce((a,v)=>a+v,0)/20)<=0)continue} // prior days only
       const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,dist=p.stop*atr,sl=entry-side*dist,tp=entry+side*dist*p.target; // next bar open, bars are bid
       const lots=Math.floor(equity*.01/(dist*100)*100+1e-9)/100;
       if(!(lots>=.01))break;
@@ -318,10 +319,12 @@ async function backtest(){
     const cut=c[Math.floor(c.length*.7)].u,avg=a=>a.length?a.reduce((q,x)=>q+x.r,0)/a.length:0,old=t.filter(x=>x.u<cut),late=t.filter(x=>x.u>=cut);
     const near=[];for(const k in P)for(const m of [.8,1.2])near.push(stats(run({...P,[k]:P[k]*m})).exp);
     const checks={'Trades 200 or more':s.n>=200,'Average 0.10R or more':s.exp>=.1,'Older and newest parts both positive':avg(old)>0&&avg(late)>0,'Profit factor 1.2 or more':s.pf>=1.2,'Max drawdown 15% or less':s.dd<=.15,'Losing streak 12 or less':s.streak<=12,'Still positive with 3x costs':st.exp>0,'Positive with settings 20% up or down':near.every(v=>v>0)};
+    const tt=run({...P,trend:1}),line=(n,a)=>`<br>${n}: ${a.length} trades, older ${avg(a.filter(x=>x.u<cut)).toFixed(2)}R, newest ${avg(a.filter(x=>x.u>=cut)).toFixed(2)}R, total ${a.reduce((q,x)=>q+x.r,0).toFixed(1)}R`;
+    const compare=`<div class="news"><b>Test idea: trade only with the 20-day trend</b>${line('Current',t)}${line('With trend filter',tt)}</div>`;
     const go=Object.values(checks).every(Boolean),day=u=>new Date(u).toISOString().slice(0,10),when=u=>new Date(u+8*36e5).toISOString().replace('T',' ').slice(0,16);
     out.textContent=`XAU/USD 15min, ${day(c[0].u)} to ${day(c.at(-1).u)}, 1% risk. Average, older 70%: ${avg(old).toFixed(2)}R over ${old.length}. Newest 30%: ${avg(late).toFixed(2)}R over ${late.length}.`;
     $('runstats').innerHTML=[['Trades',s.n],['Win rate',s.n?Math.round(t.filter(x=>x.pnl>0).length/s.n*100)+'%':'-'],['Average',s.exp.toFixed(2)+'R'],['Total',(s.exp*s.n).toFixed(1)+'R'],['Worst losing streak',s.streak],['Max drawdown',(s.dd*100).toFixed(1)+'%'],['Profit factor',s.pf.toFixed(2)],['Average hold',s.n?(t.reduce((a,x)=>a+x.end-x.u,0)/s.n/36e5).toFixed(1)+' h':'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
-    $('runlog').innerHTML=`<div class="news"><b style="font-size:20px;color:${col(go?1:-1)}">${go?'Passed: try it on demo':'Not passed'}</b><br>${Object.entries(checks).map(([k,v])=>`<span style="color:var(${v?'--up':'--down'})">${v?'✓':'✗'} ${k}</span>`).join('<br>')}</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, TP ${x.tp.toFixed(2)}</div>`).join('');
+    $('runlog').innerHTML=compare+`<div class="news"><b style="font-size:20px;color:${col(go?1:-1)}">${go?'Passed: try it on demo':'Not passed'}</b><br>${Object.entries(checks).map(([k,v])=>`<span style="color:var(${v?'--up':'--down'})">${v?'✓':'✗'} ${k}</span>`).join('<br>')}</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, TP ${x.tp.toFixed(2)}</div>`).join('');
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
