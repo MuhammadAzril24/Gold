@@ -12,13 +12,13 @@ A trading dashboard for gold, Bitcoin and major forex pairs, with an optional MT
 - **Calendar and Journal:** daily profit and loss from trades you enter
 - **Settings:** timeframes, risk, maximum stop and more
 
-## Strategy
+## Strategy (Malaysian SNR)
 
-1. **Bias:** 1W and 1D must agree. Never trade against it.
-2. **Zone:** Quasimodo level on 4H or 1H, in the bias direction.
-3. **Entry:** a closed 15M or 5M candle rejecting the entry zone.
-4. **Exit:** stop loss and take profit from the 4H/1H Quasimodo. Maximum stop 100 pips on gold (1 pip = $0.10).
-5. **Size:** risk scales with zone confidence. Minimum 0.01 lot, no trade above 3% risk.
+1. **Storyline:** the latest daily rejection or breakout of a level.
+2. **Level:** a fresh 4H or 1H level (candle close at a turn) on the storyline side.
+3. **Entry:** a 15M or 5M candle that touches the level, closes back and engulfs.
+4. **Exit:** stop beyond the last two candles, target the next opposite level (or 2R).
+5. **Size:** fixed risk per trade, minimum 0.01 lot, no trade above 10% risk.
 
 ## Setup
 

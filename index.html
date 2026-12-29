@@ -54,45 +54,19 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <label>MT5 feed URL<input id="feed" type="password" placeholder="Empty = Twelve Data"></label>
 <label>Trail starts at (R)<input id="tstart" type="number" value="1" min="0.5" step="0.5"></label>
 <label>Trail distance (R)<input id="tgap" type="number" value="1" min="0.5" step="0.5"></label>
-<label>Method<select id="method"><option value="loose">Loose: all QM and CRT</option><option value="strict">Strict: with bias</option></select></label>
 <button id="out">Sign out</button></section></div>
 </main></div>
 <script>
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const prefs=['user','key','bal','risk','type','tf','count','etf','feed','tstart','tgap','method'];
+const prefs=['user','key','bal','risk','type','tf','count','etf','feed','tstart','tgap'];
 prefs.forEach(k=>$(k).value=load(k,$(k).value));
 const day=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const trades=()=>load('trades',[]).map(t=>typeof t==='number'?{d:day(new Date()),pl:t}:t);
 const sum=a=>a.reduce((s,t)=>s+t.pl,0),col=v=>v<0?'var(--down)':'var(--up)',money=v=>+v.toFixed(2);
 const balance=()=>+$('bal').value+sum(trades());
 let tuned=load('tuned',{tol:.3,buf:.2}),busy=false,candles=[],month=new Date(new Date().getFullYear(),new Date().getMonth(),1);
-function swings(c){
-  const s=[];
-  for(let i=3;i<c.length-3;i++){
-    const w=c.slice(i-3,i+4);
-    for(const [type,v,hit] of [['H',c[i].h,c[i].h>=Math.max(...w.map(x=>x.h))],['L',c[i].l,c[i].l<=Math.min(...w.map(x=>x.l))]]){
-      if(!hit)continue;
-      const p=s.at(-1);
-      if(p&&p.type===type){if(type==='H'?v>p.v:v<p.v)s[s.length-1]={i,type,v}}
-      else s.push({i,type,v});
-    }
-  }
-  return s;
-}
-function findQM(c,s){
-  for(let n=s.length-4;n>=0;n--){
-    const [a,b,h,d]=s.slice(n,n+4);
-    const sell=a.type==='H'&&h.v>a.v&&d.v<b.v;
-    const buy=a.type==='L'&&h.v<a.v&&d.v>b.v;
-    if(!sell&&!buy)continue;
-    // skip patterns already broken past the head
-    if(c.slice(d.i+1).some(x=>sell?x.c>h.v:x.c<h.v))continue;
-    return {sell,entry:a.v,head:h.v,target:d.v,from:d.i};
-  }
-}
-
 const PAIRS={'XAU/USD':[.1,100,100,2],'BTC/USD':[1,1,500,2],'EUR/USD':[.0001,100000,100,5],'GBP/USD':[.0001,100000,100,5],'AUD/USD':[.0001,100000,100,5],'NZD/USD':[.0001,100000,100,5],'USD/JPY':[.01,630,100,3],'USD/CHF':[.0001,125000,100,5],'USD/CAD':[.0001,72000,100,5]};
 $('pair').innerHTML=Object.keys(PAIRS).map(p=>`<option>${p}</option>`).join('');
 $('pair').value=load('pair','XAU/USD');
@@ -105,65 +79,68 @@ function loadPair(){
 loadPair();
 $('pair').onchange=()=>{store('pair',$('pair').value);loadPair();candles=[];zoneNow=null;$('chart').innerHTML='';$('price').textContent=$('pair').value;clear('Loading...');scan()};
 ['val','pips'].forEach(k=>$(k).onchange=()=>{store(k+'_'+$('pair').value,$(k).value);scan()});
-function bias(c){
-  let b=0,hi,lo;
-  for(let i=6;i<c.length;i++){
-    const j=i-4,w=c.slice(j-3,j+4);
-    if(w.length===7){if(w.every(x=>x.h<=c[j].h))hi=c[j].h;if(w.every(x=>x.l>=c[j].l))lo=c[j].l}
-    if(c[i].c>hi)b=1;else if(c[i].c<lo)b=-1;
-  }
-  return b;
+// Malaysian SNR: levels are candle closes where direction turns (A = peak, V = valley)
+function levels(c){
+  const L=[];
+  c.forEach((x,i)=>{
+    for(const l of L){
+      if((x.c-l.p)*l.side<0){l.side=-l.side;l.fresh=true} // body close through: flips and is fresh again
+      else if(l.side<0?x.h>=l.p:x.l<=l.p)l.fresh=false;   // wick touch: no longer fresh
+    }
+    const a=c[i-1];
+    if(!a)return;
+    if(a.c>a.o&&x.c<x.o)L.push({p:a.c,side:-1,fresh:true});
+    if(a.c<a.o&&x.c>x.o)L.push({p:a.c,side:1,fresh:true});
+  });
+  return L;
 }
-function qm(c,dir){
-  const s=swings(c),atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14,sell=dir<0;
-  for(let n=s.length-4;n>=0;n--){
-    const [a,b,h,d]=s.slice(n,n+4);
-    if(a.type!==(sell?'H':'L')||(h.v-a.v)*dir>=0||(d.v-b.v)*dir<=0)continue;
-    if(c.slice(d.i+1).some(x=>(x.c-h.v)*dir<0))continue;
-    const prior=s.filter(p=>p.i<a.i&&Math.abs(p.v-a.v)<=atr*.5);
-    return {level:a.v,head:h.v,target:d.v,atr,rejected:prior.filter(p=>p.type===a.type).length>0,flipped:prior.some(p=>p.type!==a.type)};
+// storyline: the latest daily rejection or breakout of a level
+function story(d){
+  let dir=0;
+  for(let i=Math.max(3,d.length-30);i<d.length;i++){
+    const x=d[i],L=levels(d.slice(Math.max(0,i-120),i));
+    for(const l of L){
+      if((x.c-l.p)*l.side<0)dir=-l.side;
+      else if(l.fresh&&(l.side<0?x.h>=l.p:x.l<=l.p))dir=l.side;
+    }
   }
+  return dir;
 }
-const inZone=(x,z,dir)=>dir<0?x.h>=z.level-z.atr*.3&&x.c<z.head:x.l<=z.level+z.atr*.3&&x.c>z.head;
-let zoneNow=null,funnel=null;
+let zoneNow=null,funnel=null,memo={};
 function evaluate(w,d,h4,h1,e,quiet){
   zoneNow=null;
-  const W=bias(w),D=bias(d),dir=W===D?W:0,x=e.at(-1),name=v=>v>0?'Bullish':v<0?'Bearish':'Unclear';
-  const Z=dir?[['4h',qm(h4,dir)],['1h',qm(h1,dir)]].filter(z=>z[1]):[];
-  const hit=Z.find(z=>inZone(x,z[1],dir)),[ztf,z]=hit||Z[0]||[];
-  let ok=false,small=false,sl=0,tp=0,score=0,lot=0,used=0;
+  const key=$('pair').value+d.at(-1).t+d.length;
+  if(memo.key!==key)memo={key,dir:story(d)};
+  const dir=memo.dir,x=e.at(-1),prev=e.at(-2);
+  const H4=levels(h4.slice(-150)).map(l=>({...l,tf:'4h'})),H1=levels(h1.slice(-200)).map(l=>({...l,tf:'1h'})),all=[...H4,...H1];
+  // nearest fresh level on the storyline side of price
+  const near=all.filter(l=>dir&&l.fresh&&l.side===dir).sort((a,b)=>Math.abs(x.c-a.p)-Math.abs(x.c-b.p));
+  const hit=near.find(l=>dir>0?x.l<=l.p&&x.c>l.p:x.h>=l.p&&x.c<l.p),z=hit||near[0];
+  const engulf=!!hit&&(x.c-x.o)*dir>0&&(x.c-prev.o)*dir>=0;
+  const buf=e.slice(-14).reduce((t,c)=>t+c.h-c.l,0)/14*.2,max=$('pips').value*PAIRS[$('pair').value][0];
+  let sl=0,tp=0,lot=0,used=0,fit=false;
   if(z){
-    // Option A: enter at the higher Quasimodo level, stop beyond the lower timeframe structure
-    const m=qm(e.slice(-120),dir);
-    small=!!m&&Math.abs(m.level-z.level)<=z.atr*.5&&(m.level-z.head)*dir>0;
-    const buf=e.slice(-14).reduce((t,c)=>t+c.h-c.l,0)/14*.2,last=e.slice(-3);
-    const ext=dir<0?Math.max(...last.map(c=>c.h)):Math.min(...last.map(c=>c.l));
-    const stopAt=small?(dir<0?Math.max(m.head,ext):Math.min(m.head,ext)):ext;
-    sl=stopAt-dir*buf;tp=z.target;
-    const max=$('pips').value*PAIRS[$('pair').value][0];
-    zoneNow={a:z.level+dir*z.atr*.3,b:z.level-dir*z.atr*.3,dir};
+    sl=(dir>0?Math.min(x.l,prev.l):Math.max(x.h,prev.h))-dir*buf;
     const dist=(x.c-sl)*dir;
-    ok=inZone(x,z,dir)&&dist>0&&dist<=max&&(x.c-x.o)*dir>0&&(x.c-z.level)*dir>0;
-    const both=Z.length>1&&Math.abs(Z[0][1].level-Z[1][1].level)<=Z[0][1].atr*.5;
-    score=[both,z.rejected,z.flipped,small].filter(Boolean).length;
-    const risk=$('risk').value*(.5+.25*score),per=Math.min(Math.abs(x.c-sl),max)*$('val').value;
-    lot=per>0?Math.max(.01,Math.floor(balance()*risk/100/per*100+1e-9)/100):0;
+    const next=all.filter(l=>l.side===-dir&&(l.p-x.c)*dir>=dist).sort((a,b)=>(a.p-b.p)*dir)[0];
+    tp=next?next.p:x.c+dir*dist*2;
+    fit=dist>0&&dist<=max;
+    const per=Math.min(Math.abs(dist),max)*$('val').value;
+    lot=per>0?Math.max(.01,Math.floor(balance()*$('risk').value/100/per*100+1e-9)/100):0;
     used=balance()>0?lot*per/balance()*100:0;
-    if((tp-x.c)*dir<Math.abs(x.c-sl))ok=false;
+    zoneNow={a:z.p+buf,b:z.p-buf,dir};
   }
-  const rules=[[`Bias: 1W ${name(W)}, 1D ${name(D)}`,!!dir],[z?`${ztf} Quasimodo zone at ${f(z.level)}`:'4h or 1h Quasimodo zone',!!z],['Entry candle closed with rejection, reward at least 1:1',ok],[`Risk ${used.toFixed(1)}% (limit 10%)`,lot>0&&used<=10]];
-  const go=rules.every(r=>r[1]);
-  if(quiet&&funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(dir<0?x.h>=zoneNow.a:x.l<=zoneNow.a){funnel[3]++;if(ok)funnel[4]++;if(go)funnel[5]++}}}}
-  if(quiet)return go?{id:z.head,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
-  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 4`;
+  const rules=[[`Daily storyline: ${dir>0?'Bullish':dir<0?'Bearish':'Unclear'}`,!!dir],[z?`Fresh ${z.tf} level at ${f(z.p)}`:'Fresh 4h or 1h level',!!z],['Rejection and engulfing close',engulf],['Stop within limit',fit],[`Risk ${used.toFixed(1)}% (limit 10%)`,lot>0&&used<=10]];
+  const go=rules.every(r=>r[1]),g=go?{id:z.tf+dir+z.p,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
+  if(quiet){if(funnel){funnel[0]++;if(dir){funnel[1]++;if(z){funnel[2]++;if(engulf){funnel[3]++;if(fit){funnel[4]++;if(go)funnel[5]++}}}}}return g}
+  $('verdict').textContent=go?(dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 5`;
   $('verdict').style.color=go?col(dir):'';
   $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  const tint=dir<0?'#ff4d4255':'#2fd68a55';
-  $('plan').innerHTML=z?`<div style="background:${tint};grid-column:1/-1">${dir<0?'Sell':'Buy'} entry zone<b>${f(Math.min(zoneNow.a,zoneNow.b))} - ${f(Math.max(zoneNow.a,zoneNow.b))}</b></div>`+[['Quasimodo level',z.level],['Stop loss',sl],['Target',tp],[`Lot (confidence ${score+1}/5)`,lot]].map(([a,v])=>`<div>${a}<b>${a.startsWith('Lot')?v.toFixed(2):f(v)}</b></div>`).join(''):'';
-  return go?{id:z.head,t:x.t,sell:dir<0,entry:x.c,sl,tp}:null;
+  $('plan').innerHTML=z?`<div style="background:${dir<0?'#ff4d4255':'#2fd68a55'};grid-column:1/-1">${dir<0?'Sell':'Buy'} level<b>${f(z.p)}</b></div>`+[['Entry',x.c],['Stop loss',sl],['Target',tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
+  return g;
 }
 function track(tf,g){
-  const h=load('signals2',[]);
+  const h=load('signals3',[]);
   if(g&&!h.some(x=>(x.pair||'XAU/USD')===$('pair').value&&x.tf===tf&&(x.t===g.t||x.id===g.id)))h.push({...g,tf,pair:$('pair').value});
   for(const o of h){
     const c=cache[(o.pair||'XAU/USD')+o.tf]?.c;if(o.res||!c||o.t<c[0].t)continue;
@@ -172,10 +149,10 @@ function track(tf,g){
       if(o.sell?x.l<=o.tp:x.h>=o.tp){o.res='TP';break}
     }
   }
-  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals2',h.slice(0,20));showHistory();
+  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals3',h.slice(0,20));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals2',[]).filter(g=>!g.mode).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.pair||'XAU/USD'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${f(g.entry,g.pair||'XAU/USD')}, SL ${f(g.sl,g.pair||'XAU/USD')}, TP ${f(g.tp,g.pair||'XAU/USD')}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals3',[]).filter(g=>!g.mode).map(g=>`<div class="news"><b style="float:right;color:${g.res?col(g.res==='TP'?1:-1):'#9a9a9a'}">${g.res||'OPEN'}</b><b>${g.sell?'SELL':'BUY'} ${g.pair||'XAU/USD'} ${g.tf}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${f(g.entry,g.pair||'XAU/USD')}, SL ${f(g.sl,g.pair||'XAU/USD')}, TP ${f(g.tp,g.pair||'XAU/USD')}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
@@ -223,55 +200,6 @@ async function request(tf,mins){
 }
 const ms=t=>Date.parse(t.replace(' ','T')+'Z');
 let redNews=[];
-// every unbroken Quasimodo, not only the newest
-function qmAll(c,dir){
-  const s=swings(c),atr=c.slice(-14).reduce((t,x)=>t+x.h-x.l,0)/14,out=[];
-  for(let n=s.length-4;n>=0;n--){
-    const [a,b,h,d]=s.slice(n,n+4);
-    if(a.type!==(dir<0?'H':'L')||(h.v-a.v)*dir>=0||(d.v-b.v)*dir<=0)continue;
-    if(!c.slice(d.i+1).some(x=>(x.c-h.v)*dir<0))out.push({level:a.v,target:d.v,atr,key:h.v});
-  }
-  return out;
-}
-function loose(h4,h1,e,quiet){
-  zoneNow=null;
-  const x=e.at(-1),max=$('pips').value*PAIRS[$('pair').value][0];
-  const buf=e.slice(-14).reduce((t,c)=>t+c.h-c.l,0)/14*.2,last=e.slice(-3),found=[];
-  for(const dir of [1,-1]){
-    const ext=dir<0?Math.max(...last.map(c=>c.h)):Math.min(...last.map(c=>c.l));
-    for(const [name,c] of [['4h',h4.slice(-150)],['1h',h1.slice(-300)],[$('etf').value,e]])
-      for(const z of qmAll(c,dir)){
-        if(dir<0?x.h>=z.level-z.atr*.3&&x.c<z.key:x.l<=z.level+z.atr*.3&&x.c>z.key)
-          found.push({name:name+' Quasimodo',dir,level:z.level,sl:ext-dir*buf,tp:z.target,id:name+dir+z.key,confirm:(x.c-z.level)*dir>0});
-      }
-    // CRT: a candle sweeps the previous candle's high or low and closes back inside its range
-    for(const [name,c] of [['4h',h4],['1h',h1]]){
-      const a=c.at(-2),b=c.at(-1);
-      if(!a||!b)continue;
-      const swept=dir<0?b.h>a.h&&b.c<a.h&&b.c>a.l:b.l<a.l&&b.c>a.l&&b.c<a.h;
-      const wick=dir<0?b.h:b.l;
-      if(swept)found.push({name:name+' CRT',dir,level:dir<0?a.h:a.l,sl:wick-dir*buf,tp:dir<0?a.l:a.h,id:name+'crt'+dir+b.t,confirm:(wick-x.c)*dir<0});
-    }
-  }
-  const check=z=>{const dist=(x.c-z.sl)*z.dir;return {...z,dist,close:z.confirm&&(x.c-x.o)*z.dir>0,fit:dist>0&&dist<=max&&(z.tp-x.c)*z.dir>=dist}};
-  const all=found.map(check),best=all.find(z=>z.close&&z.fit)||all.find(z=>z.close)||all[0];
-  let lot=0,used=0;
-  if(best){
-    const per=Math.min(Math.abs(best.dist),max)*$('val').value;
-    lot=Math.max(.01,Math.floor(balance()*$('risk').value/100/per*100+1e-9)/100);
-    used=balance()>0?lot*per/balance()*100:0;
-    zoneNow={a:best.level+buf,b:best.level-buf,dir:best.dir};
-  }
-  const rules=[[best?`${best.name} at ${f(best.level)}`:'A Quasimodo level or CRT sweep',!!best],['Rejection candle closed',!!best&&best.close],['Stop within limit, reward at least 1:1',!!best&&best.fit],[`Risk ${used.toFixed(1)}% (limit 10%)`,lot>0&&used<=10]];
-  const go=rules.every(r=>r[1]);
-  const g=go?{id:best.id,t:x.t,sell:best.dir<0,entry:x.c,sl:best.sl,tp:best.tp}:null;
-  if(quiet){if(funnel){funnel[0]++;if(best){funnel[1]++;if(best.close){funnel[2]++;if(best.fit){funnel[3]++;if(go)funnel[4]++}}}}return g}
-  $('verdict').textContent=go?(best.dir<0?'Sell signal':'Buy signal'):`No signal yet: ${rules.filter(r=>r[1]).length} of 4`;
-  $('verdict').style.color=go?col(best.dir):'';
-  $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  $('plan').innerHTML=best?`<div style="background:${best.dir<0?'#ff4d4255':'#2fd68a55'};grid-column:1/-1">${best.dir<0?'Sell':'Buy'} level<b>${f(best.level)}</b></div>`+[['Entry',x.c],['Stop loss',best.sl],['Target',best.tp],['Lot',lot]].map(([a,v])=>`<div>${a}<b>${a==='Lot'?v.toFixed(2):f(v)}</b></div>`).join(''):'';
-  return g;
-}
 async function scan(){
   if(busy||$('app').hidden)return;busy=true;
   const tf=$('tf').value,etf=$('etf').value,pair=$('pair').value;
@@ -279,7 +207,7 @@ async function scan(){
     const [w,d,h4,h1,e]=await Promise.all([['1week',60],['1day',60],['4h',15],['1h',15],[etf,4]].map(a=>get(...a)));
     if(pair!==$('pair').value){busy=false;return scan()}
     const [W1,D1,H4,H1,E]=[w,d,h4,h1,e].map(v=>v.slice(0,-1));
-    const g=$('method').value==='loose'?loose(H4,H1,E):evaluate(W1,D1,H4,H1,E);
+    const g=evaluate(W1,D1,H4,H1,E);
     track(etf,g);
     candles=await get(tf,4);
     $('price').textContent=pair+' '+f(e.at(-1).c);
@@ -387,7 +315,7 @@ async function backtest(){
       }
       if(H1.length<200||W.length<20)continue;
       first=first||x.t;
-      const keep=zoneNow,slice=e.slice(i-119,i+1),g=$('method').value==='loose'?loose(H4,H1,slice,true):evaluate(W,D,H4,H1,slice,true);zoneNow=keep;
+      const keep=zoneNow,slice=e.slice(i-119,i+1),g=evaluate(W,D,H4,H1,slice,true);zoneNow=keep;
       if(g&&!used.has(g.id)){used.add(g.id);g.tr=trail(e,i,g,cost);open=g}
       if(i%100===0){out.textContent=`Testing ${Math.round(i/e.length*100)}%`;await new Promise(r=>setTimeout(r))}
     }
@@ -401,7 +329,7 @@ async function backtest(){
     const compare=`<div class="news"><b>Same ${n} entries</b>${cmp('Fixed stop',done.map(t=>t.r))}${cmp('Trailing stop',done.map(t=>t.tr))}</div>`;
     $('runstats').innerHTML=[['Trades',n],['Win rate',n?Math.round(wins/n*100)+'%':'-'],['Average',n?(total/n).toFixed(2)+'R':'-'],['Total',total.toFixed(1)+'R'],['Worst losing streak',worst],['Max drawdown',dd.toFixed(1)+'R'],['Average hold',n?hrs(done.reduce((a,t)=>a+ms(t.end)-ms(t.t),0)/n):'-'],['Longest hold',n?hrs(Math.max(...done.map(t=>ms(t.end)-ms(t.t)))):'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
     $('runlog').innerHTML=done.slice(-20).reverse().map(t=>`<div class="news"><b style="float:right;color:${col(t.r)}">${t.r>0?'TP':'SL'}</b><b>${t.sell?'SELL':'BUY'}</b><div class="dim">${t.t.slice(0,16)}</div>Entry ${f(t.entry)}, SL ${f(t.sl)}, TP ${f(t.tp)}</div>`).join('');
-    $('runlog').innerHTML=compare+`<div class="news"><b>Where candles drop out</b>${($('method').value==='loose'?['Candles checked','Level or CRT touched','Rejection close','Stop and reward OK','Risk within limit']:['Candles checked','1W and 1D bias agree','Quasimodo zone exists','Price reached entry zone','Rejection close, stop and reward OK','Risk within limit']).map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
+    $('runlog').innerHTML=compare+`<div class="news"><b>Where candles drop out</b>${['Candles checked','Storyline clear','Fresh level exists','Rejection and engulfing','Stop within limit','Risk within limit'].map((a,i)=>`<div style="display:flex;justify-content:space-between;padding-top:6px">${a}<b>${funnel[i]}</b></div>`).join('')}</div>`+$('runlog').innerHTML;
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
