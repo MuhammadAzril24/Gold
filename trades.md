@@ -1,5 +1,5 @@
 # Paper trades
 
-| Time | Side | Entry | SL | TP | Result |
-|---|---|---|---|---|---|
+| Time | Side | Entry | SL | Result |
+|---|---|---|---|---|
 
