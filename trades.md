@@ -1,5 +1,5 @@
-# Paper trades
+# Paper signals
 
-| Time | Side | Entry | SL | Result |
-|---|---|---|---|---|
+| Time | Method | Side | Entry | SL | Result |
+|---|---|---|---|---|---|
 
