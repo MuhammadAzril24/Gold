@@ -130,12 +130,23 @@ function step(entry,risk,side,best,stop){
   const next=entry+side*(n-1)*risk;
   return (next-stop)*side>0?next:stop;
 }
+// stop anchor: the wick of the latest liquidity sweep (took a 20-candle low/high, closed back)
+function sweepEdge(c,i,side,ob){
+  const v=x=>side>0?x.l:-x.h,block=side>0?ob.lo:-ob.hi;
+  let edge;
+  for(let k=i;k>=20&&k>i-50;k--){
+    const pool=Math.min(...c.slice(k-20,k).map(v));
+    if(v(c[k])<pool&&c[k].c*side>pool){edge=v(c[k]);break}
+  }
+  if(edge===undefined)edge=Math.min(...c.slice(Math.max(0,i-19),i+1).map(v));
+  return Math.min(edge,block)*side; // never inside the order block
+}
 function evaluate(w,d,h4,h1,e,quiet){
   zoneNow=null;
   const U=t=>ms(t)-8*36e5,x=e.at(-1),hr=lon(U(x.t)).hr,open=hr<21;
   const {signals,trend,active}=smc(e),sig=signals.at(-1),now=sig&&sig.i===e.length-1?sig:null,ob=now?now.ob:active;
   const news=!quiet&&redNews.some(t=>Math.abs(t-Date.now())<18e5);
-  const sl=now?(now.side>0?ob.lo:ob.hi)-now.side*P.buf*atrAt(e,e.length-1,P.atr):0,risk=now?(x.c-sl)*now.side:0;
+  const sl=now?sweepEdge(e,e.length-1,now.side,ob)-now.side*P.buf*atrAt(e,e.length-1,P.atr):0,risk=now?(x.c-sl)*now.side:0;
   let lot=risk>0?Math.floor(balance()*$('risk').value/100/(risk*$('val').value)*100+1e-9)/100:0;
   if(now?.forced&&risk>0)lot=Math.max(.01,lot);
   const go=!!now&&open&&!news&&lot>=.01,g=go?{id:ob.id,t:x.t,sell:now.side<0,entry:x.c,sl}:null;
@@ -307,7 +318,7 @@ function engine(c,news,p,stress){
   for(const {i,side,ob,forced} of smc(c).signals){
     const x=c[i],n=c[i+1];
     if(!n||i<free||i<=N||x.hr>=21||n.u-x.u>9e5)continue;
-    const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=(side>0?ob.lo:ob.hi)-side*p.buf*atrAt(c,i,N),risk=(entry-sl)*side;
+    const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=sweepEdge(c,i,side,ob)-side*p.buf*atrAt(c,i,N),risk=(entry-sl)*side;
     const lots=Math.floor(equity*.01/(risk*100)*100+1e-9)/100;
     if(!(risk>0&&lots>=.01))continue;
     let stop=sl,best=entry,exit,end,k=i+1;
