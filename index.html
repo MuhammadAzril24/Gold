@@ -91,6 +91,11 @@ function local(tz,u){ // wall-clock time in a zone, DST aware (cached per hour)
   return new Date(u+FMT[k]);
 }
 const lon=u=>{const d=local('Europe/London',u);return {day:d.toISOString().slice(0,10),hr:d.getUTCHours()}};
+// gold is shut on weekends, the daily 5pm New York break, Christmas and New Year
+function marketOpen(u){
+  const d=local('America/New_York',u),day=d.getUTCDay(),h=d.getUTCHours(),md=d.toISOString().slice(5,10);
+  return !(day===6||(day===5&&h>=17)||(day===0&&h<18)||h===17||md==='12-25'||md==='01-01');
+}
 const atrAt=(c,i,n)=>{let t=0;for(let k=i-n+1;k<=i;k++){const x=c[k],p=c[k-1].c;t+=Math.max(x.h-x.l,Math.abs(x.h-p),Math.abs(x.l-p))}return t/n};
 let zoneNow=null;
 // SMC (own implementation of the ideas in LuxAlgo's indicator): swing 50 trend, internal 5 order blocks
@@ -219,6 +224,7 @@ async function request(tf,mins){
   const j=await(await fetch(`https://api.twelvedata.com/time_series?symbol=${p}&interval=${tf}&outputsize=${tf==='1day'?2000:tf==='1h'||tf==='15min'?1500:300}&timezone=Asia/Kuala_Lumpur&apikey=${encodeURIComponent($('key').value.trim())}`)).json();
   if(!j.values)throw new Error(j.message||'No data returned');
   const c=j.values.map(x=>({o:+x.open,h:+x.high,l:+x.low,c:+x.close,t:x.datetime})).reverse();
+  if(tf==='15min'&&p==='XAU/USD')c.splice(0,c.length,...c.filter(x=>marketOpen(ms(x.t)-8*36e5)));
   cache[id]={at:Date.now(),c};return c;
 }
 const ms=t=>Date.parse(t.replace(' ','T')+'Z');
@@ -311,7 +317,7 @@ async function download(spread,out){
     for(const v of j.values){const u=Date.parse(v.datetime.replace(' ','T')+'Z');bars.set(u,{u,o:+v.open,h:+v.high,l:+v.low,c:+v.close,spr:spread,...lon(u)})}
     end='&end_date='+encodeURIComponent(j.values.at(-1).datetime);
   }
-  return [...bars.values()].sort((a,b)=>a.u-b.u).slice(0,-1);
+  return [...bars.values()].filter(x=>marketOpen(x.u)).sort((a,b)=>a.u-b.u).slice(0,-1);
 }
 function engine(c,news,p,stress){
   const trades=[],slip=.05*stress,N=Math.round(p.atr);let equity=2000,free=0;
