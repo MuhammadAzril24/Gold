@@ -27,7 +27,7 @@ const bot = `
   if (open) {
     const dir = open.sell ? -1 : 1, risk = (open.entry - open.sl) * dir;
     for (const x of e.filter(x => x.t > open.last)) {
-      const time = lon(U(x.t)).hr >= 20 || lon(U(x.t)).day !== lon(U(open.t)).day, hit = open.sell ? x.h >= open.stop : x.l <= open.stop;
+      const time = lon(U(x.t)).hr >= 21 || lon(U(x.t)).day !== lon(U(open.t)).day, hit = open.sell ? x.h >= open.stop : x.l <= open.stop;
       if (time || hit) {
         open.r = +(((time ? x.o : open.stop) - open.entry) * dir / risk).toFixed(2);
         await notify((time ? 'CLOSE NOW (end of day) ' : 'Stop hit, trade closed ') + open.r + 'R');
@@ -43,7 +43,7 @@ const bot = `
     const age = Date.now() - (U(e.at(-1).t) + 9e5);
     if (g && age < 30 * 6e4 && !trades.some(t => t.v === 3 && t.id === g.id)) {
       trades.push({ ...g, v: 3, stop: g.sl, best: g.entry, last: g.t });
-      await notify((g.sell ? 'SELL' : 'BUY') + ' XAUUSD about ' + g.entry.toFixed(2) + '\\nSL ' + g.sl.toFixed(2) + '\\nNo fixed target: stop moves in 1R steps. Close by 4am Malaysia time (3am in UK summer)');
+      await notify((g.sell ? 'SELL' : 'BUY') + ' XAUUSD about ' + g.entry.toFixed(2) + '\\nSL ' + g.sl.toFixed(2) + '\\nNo fixed target: stop moves in 1R steps. Close by 5am Malaysia time (4am in UK summer)');
     }
   }
   fs.writeFileSync('trades.json', JSON.stringify(trades, null, 1));
