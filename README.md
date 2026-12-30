@@ -12,12 +12,14 @@ A trading dashboard for gold, Bitcoin and major forex pairs, with an optional MT
 - **Calendar and Journal:** daily profit and loss from trades you enter
 - **Settings:** timeframes, risk, maximum stop and more
 
-## Strategy (SMC, XAUUSD M15)
+## Signal methods (XAUUSD M15)
 
-Swing structure (50 candles) sets the trend. Internal structure breaks (5 candles) mark order blocks.
-Enter when price retests an unbroken order block and closes with the trend, 07:00-17:00 London.
-Stop beyond the block. At +1R the stop goes to entry, at +2R to +1R, and so on. Flat by 20:00 London.
-Own rules inspired by LuxAlgo's indicator. **Unproven.**
+- **Quasimodo:** return to the left shoulder and reject.
+- **SMC:** order block retest with the 50-candle trend.
+- **ICT:** strong structure shift, then a 62-79% retrace in the London or New York kill zone.
+- **Sweep + FVG:** 20-candle sweep, fair value gap, retest.
+
+Stop steps up 1R at a time. These are simplified rules, **not proven profitable**. You decide whether to enter.
 
 ## Setup
 

@@ -41,7 +41,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium</p><p class="dim">Forecast vs previous: <span style="color:var(--up)">green</span> is better for the US dollar (often bearish for gold), <span style="color:var(--down)">red</span> is worse (often bullish for gold).</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
-<div data-page="test"><section><h2>Backtest</h2><p class="dim">SMC order block retests on past gold candles, stepped stop. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test SMC</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
+<div data-page="test"><section><h2>Backtest</h2><p class="dim">Quasimodo, SMC, ICT and Sweep + FVG on past gold candles. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test all methods</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USD"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
 <div data-page="set"><section><h2>Chart</h2><label hidden>Entry timeframe<select id="etf"><option>15min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
@@ -100,7 +100,7 @@ const atrAt=(c,i,n)=>{let t=0;for(let k=i-n+1;k<=i;k++){const x=c[k],p=c[k-1].c;
 let zoneNow=null;
 // SMC (own implementation of the ideas in LuxAlgo's indicator): swing 50 trend, internal 5 order blocks
 function smc(c){
-  const signals=[],pivot={},obs=[];let trend=0,active=null,today='',had=false;
+  const signals=[],pivot={},obs=[];let trend=0,active=null;
   const confirm=(i,n)=>{const j=i-n;if(j<n)return;const w=c.slice(j-n,i+1);
     if(w.every(x=>x.h<=c[j].h))pivot['h'+n]={i:j,p:c[j].h};if(w.every(x=>x.l>=c[j].l))pivot['l'+n]={i:j,p:c[j].l}};
   c.forEach((x,i)=>{
@@ -117,14 +117,6 @@ function smc(c){
     active=null;
     for(let k=obs.length-1;k>=0&&trend;k--)if(obs[k].dir===trend){active=obs[k];break}
     if(active&&active.born<i&&!active.used&&(trend>0?x.l<=active.hi:x.h>=active.lo)&&(x.c-x.o)*trend>0){active.used=true;signals.push({i,side:trend,ob:active})}
-    // at least one a day: no setup by 15:00 London means a forced trade with the trend
-    const L=x.day?x:lon(ms(x.t)-8*36e5);
-    if(L.day!==today){today=L.day;had=false}
-    if(signals.at(-1)?.i===i&&L.hr<21)had=true;
-    if(!had&&i>=20&&L.hr>=15&&L.hr<21){
-      const side=trend||Math.sign(x.c-c[i-20].c)||1,w=c.slice(i-11,i+1);
-      signals.push({i,side,forced:true,ob:{dir:side,hi:Math.max(...w.map(v=>v.h)),lo:Math.min(...w.map(v=>v.l)),id:'daily:'+L.day}});had=true;
-    }
   });
   return {signals,trend,active};
 }
@@ -146,41 +138,86 @@ function sweepEdge(c,i,side,ob){
   if(edge===undefined)edge=Math.min(...c.slice(Math.max(0,i-19),i+1).map(v));
   return Math.min(edge,block)*side; // never inside the order block
 }
+// every method on closed M15 candles; each signal = {i, side, method, sl}
+const METHODS=['Quasimodo','SMC','ICT','Sweep + FVG'];
+function scanAll(c){
+  const out=[],sw=[];let qm=null,sweep=null,gap=null,ote=null;
+  const add=(i,side,method,anchor)=>{const sl=anchor-side*.1*atrAt(c,i,14);if((c[i].c-sl)*side>0)out.push({i,side,method,sl})};
+  for(const {i,side,ob} of smc(c).signals)if(i>=20)add(i,side,'SMC',sweepEdge(c,i,side,ob));
+  for(let i=20;i<c.length;i++){
+    const x=c[i],atr=atrAt(c,i,14),j=i-3,w=c.slice(j-3,i+1);
+    for(const [type,v,hit] of [['H',c[j].h,w.every(y=>y.h<=c[j].h)],['L',c[j].l,w.every(y=>y.l>=c[j].l)]]){
+      if(!hit)continue;
+      const p=sw.at(-1);
+      if(p&&p.type===type){if(type==='H'?v>p.v:v<p.v)sw[sw.length-1]={type,v}}else sw.push({type,v});
+      if(sw.length>=4){ // high, low, higher high, lower low (mirrored for buys)
+        const [a,b,h,d]=sw.slice(-4),dir=a.type==='H'?-1:1;
+        if((h.v-a.v)*dir<0&&(d.v-b.v)*dir>0&&qm?.level!==a.v)qm={dir,level:a.v,head:h.v};
+      }
+    }
+    // Quasimodo: price returns to the left shoulder and rejects
+    if(qm){
+      if((x.c-qm.head)*qm.dir<0)qm=null;
+      else if((qm.dir<0?x.h>=qm.level:x.l<=qm.level)&&(x.c-qm.level)*qm.dir>0&&(x.c-x.o)*qm.dir>0&&!qm.used){add(i,qm.dir,'Quasimodo',qm.head);qm.used=true}
+    }
+    // liquidity sweep of the last 20 candles, then a fair value gap, then a retest
+    const pool=c.slice(i-20,i),lo=Math.min(...pool.map(y=>y.l)),hi=Math.max(...pool.map(y=>y.h));
+    if(x.l<lo&&x.c>lo)sweep={dir:1,ext:x.l,i};else if(x.h>hi&&x.c<hi)sweep={dir:-1,ext:x.h,i};
+    if(gap){
+      const d=gap.dir;
+      if((x.c-gap.far)*d<0||i-gap.i>20)gap=null;
+      else if((d>0?x.l<=gap.near:x.h>=gap.near)&&(x.c-x.o)*d>0){add(i,d,'Sweep + FVG',gap.ext);gap=null}
+    }
+    if(sweep&&i-sweep.i<=10&&i>sweep.i){
+      const d=sweep.dir,a=c[i-2];
+      if(d>0?x.l>a.h:x.h<a.l){gap={dir:d,near:d>0?x.l:x.h,far:d>0?a.h:a.l,ext:sweep.ext,i};sweep=null}
+    }
+    // ICT: strong structure shift, then a 62-79% retrace (OTE) inside a kill zone
+    if(ote){
+      const d=ote.dir,leg=(ote.top-ote.from)*d,at=r=>ote.top-d*leg*r,hr=(x.hr??lon(ms(x.t)-8*36e5).hr);
+      if((x.c-ote.from)*d<0||i-ote.i>30)ote=null;
+      else if((d>0?x.l<=at(.62):x.h>=at(.62))&&(x.c-at(.79))*d>0&&(x.c-x.o)*d>0&&((hr>=7&&hr<10)||(hr>=12&&hr<15))){add(i,d,'ICT',ote.from);ote=null}
+    }
+    const d=Math.sign(x.c-x.o),last=d&&sw.filter(p=>p.type===(d>0?'H':'L')).at(-1),base=d&&sw.filter(p=>p.type===(d>0?'L':'H')).at(-1);
+    if(last&&base&&Math.abs(x.c-x.o)>1.2*atr&&(x.c-last.v)*d>0&&(c[i-1].c-last.v)*d<=0)ote={dir:d,from:base.v,top:d>0?x.h:x.l,i};
+  }
+  return out.sort((a,b)=>a.i-b.i);
+}
+// stepped stop: returns the result in R once stopped or at the 21:00 London close
+function resolve(o,candles){
+  const side=o.sell?-1:1,risk=(o.entry-o.sl)*side,L=t=>lon(ms(t)-8*36e5);
+  for(const x of candles.filter(x=>x.t>o.last)){
+    const time=L(x.t).hr>=21||L(x.t).day!==L(o.t).day,hit=o.sell?x.h>=o.stop:x.l<=o.stop;
+    if(time||hit){o.res=+(((time?x.o:o.stop)-o.entry)*side/risk).toFixed(2);return}
+    o.best=o.sell?Math.min(o.best,x.l):Math.max(o.best,x.h);o.stop=+step(o.entry,risk,side,o.best,o.stop).toFixed(2);o.last=x.t;
+  }
+}
 function evaluate(w,d,h4,h1,e,quiet){
   zoneNow=null;
-  const U=t=>ms(t)-8*36e5,x=e.at(-1),hr=lon(U(x.t)).hr,open=hr<21;
-  const {signals,trend,active}=smc(e),sig=signals.at(-1),now=sig&&sig.i===e.length-1?sig:null,ob=now?now.ob:active;
-  const news=!quiet&&redNews.some(t=>Math.abs(t-Date.now())<18e5);
-  const sl=now?sweepEdge(e,e.length-1,now.side,ob)-now.side*P.buf*atrAt(e,e.length-1,P.atr):0,risk=now?(x.c-sl)*now.side:0;
-  let lot=risk>0?Math.floor(balance()*$('risk').value/100/(risk*$('val').value)*100+1e-9)/100:0;
-  if(now?.forced&&risk>0)lot=Math.max(.01,lot);
-  const go=!!now&&open&&!news&&lot>=.01,g=go?{id:ob.id,t:x.t,sell:now.side<0,entry:x.c,sl}:null;
-  if(ob)zoneNow={a:ob.hi,b:ob.lo,dir:ob.dir};
-  if(quiet)return g;
-  const rules=[[`Swing trend: ${trend>0?'Bullish':trend<0?'Bearish':'Unclear'}`,!!trend],['Unbroken order block in the trend direction',!!ob],[now?.forced?'Daily trade: no setup today, forced entry':'Price retested it and closed with the trend',!!now],['Market day still open (before 21:00 London)',open],['No red news within 30 minutes',!news],['Size is 0.01 lot or more',lot>=.01]];
-  $('verdict').textContent=go?(now.side<0?'Sell signal':'Buy signal'):'No signal';
-  $('verdict').style.color=go?col(now.side):'';
-  $('list').innerHTML=rules.map(r=>`<li style="color:var(${r[1]?'--up':'--dim'})">${r[1]?'✓':'○'} ${r[0]}</li>`).join('');
-  $('plan').innerHTML=(ob?[['Order block high',ob.hi],['Order block low',ob.lo]]:[]).concat(go?[['Entry about',x.c],['Stop loss',sl],['Move to entry at',x.c+now.side*risk],['Lot',lot]]:[]).map(([a,v])=>`<div>${a}<b>${v.toFixed(2)}</b></div>`).join('');
-  return g;
-}
-function track(tf,g){
-  const h=load('signals6',[]);
-  if(g&&!h.some(o=>o.id===g.id))h.push({...g,tf,stop:g.sl,best:g.entry,last:g.t});
-  const c=cache['XAU/USD'+tf]?.c||[];
-  for(const o of h){
-    if(o.res!==undefined)continue;
-    const side=o.sell?-1:1,risk=(o.entry-o.sl)*side;
-    for(const x of c.slice(0,-1).filter(x=>x.t>o.last)){
-      const time=lon(ms(x.t)-8*36e5).hr>=21||lon(ms(x.t)-8*36e5).day!==lon(ms(o.t)-8*36e5).day,hit=o.sell?x.h>=o.stop:x.l<=o.stop;
-      if(time||hit){o.res=+(((time?x.o:o.stop)-o.entry)*side/risk).toFixed(2);break}
-      o.best=o.sell?Math.min(o.best,x.l):Math.max(o.best,x.h);o.stop=step(o.entry,risk,side,o.best,o.stop);o.last=x.t;
-    }
+  const found=[];
+  for(const s of scanAll(e).filter(s=>s.i>=e.length-4)){ // last hour
+    const x=e[s.i],g={id:s.method+'|'+x.t,method:s.method,t:x.t,sell:s.side<0,entry:x.c,sl:s.sl,stop:s.sl,best:x.c,last:x.t};
+    resolve(g,e);
+    if(g.res===undefined)found.push(g);
   }
-  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals6',h.slice(0,20));showHistory();
+  if(quiet)return found;
+  const news=redNews.some(t=>Math.abs(t-Date.now())<18e5);
+  $('verdict').textContent=found.length?`${found.length} active signal${found.length>1?'s':''}`:'No signal right now';
+  $('verdict').style.color='';
+  $('plan').innerHTML='';
+  $('list').innerHTML=(news?'<p style="color:var(--down)">Red news within 30 minutes.</p>':'')+found.reverse().map(g=>{
+    const side=g.sell?-1:1,risk=(g.entry-g.sl)*side,lot=Math.floor(balance()*$('risk').value/100/(risk*$('val').value)*100+1e-9)/100;
+    return `<div class="news"><div style="font-size:22px;font-weight:700;color:var(--gold)">${g.method}</div><b style="font-size:18px;color:${col(side)}">${g.sell?'SELL':'BUY'} XAU/USD</b><div class="dim">${g.t.slice(0,16)}</div><div class="cards">${[['Entry',g.entry.toFixed(2)],['Stop loss',g.stop.toFixed(2)],['Move to entry at',(g.entry+side*risk).toFixed(2)],['Lot',lot>=.01?lot.toFixed(2):'Below 0.01']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('')}</div></div>`}).join('')||'<p class="dim">Watching Quasimodo, SMC, ICT and Sweep + FVG.</p>';
+  return found;
+}
+function track(tf,found){
+  const h=load('signals7',[]),c=(cache['XAU/USD'+tf]?.c||[]).slice(0,-1);
+  for(const g of found||[])if(!h.some(o=>o.id===g.id))h.push(g);
+  for(const o of h)if(o.res===undefined)resolve(o,c);
+  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals7',h.slice(0,30));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals6',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res===undefined?'#9a9a9a':col(g.res)}">${g.res===undefined?'OPEN':g.res+'R'}</b><b>${g.sell?'SELL':'BUY'} XAU/USD</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, stop now ${g.stop.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals7',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res===undefined?'#9a9a9a':col(g.res)}">${g.res===undefined?'OPEN':g.res+'R'}</b><b style="color:var(--gold)">${g.method}</b> <b>${g.sell?'SELL':'BUY'}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, stop ${g.stop.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
@@ -320,11 +357,12 @@ async function download(spread,out){
   return [...bars.values()].filter(x=>marketOpen(x.u)).sort((a,b)=>a.u-b.u).slice(0,-1);
 }
 function engine(c,news,p,stress){
-  const trades=[],slip=.05*stress,N=Math.round(p.atr);let equity=2000,free=0;
-  for(const {i,side,ob,forced} of smc(c).signals){
+  const trades=[],slip=.05*stress;let equity=2000,free=0;
+  for(const {i,side,sl:anchor,method} of p.signals){
+    if(method!==p.method)continue;
     const x=c[i],n=c[i+1];
-    if(!n||i<free||i<=N||x.hr>=21||n.u-x.u>9e5)continue;
-    const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=sweepEdge(c,i,side,ob)-side*p.buf*atrAt(c,i,N),risk=(entry-sl)*side;
+    if(!n||i<free||x.hr>=21||n.u-x.u>9e5)continue;
+    const entry=side>0?n.o+n.spr*stress+slip:n.o-slip,sl=anchor,risk=(entry-sl)*side;
     const lots=Math.floor(equity*.01/(risk*100)*100+1e-9)/100;
     if(!(risk>0&&lots>=.01))continue;
     let stop=sl,best=entry,exit,end,k=i+1;
@@ -337,7 +375,7 @@ function engine(c,news,p,stress){
     }
     if(exit===undefined)break;
     const pnl=side*(exit-entry)*100*lots;equity+=pnl;free=k+1;
-    trades.push({u:n.u,end,side,entry,sl,exit,pnl,r:pnl/(risk*100*lots),equity,forced});
+    trades.push({u:n.u,end,side,entry,sl,exit,pnl,r:pnl/(risk*100*lots),equity,method});
   }
   return trades;
 }
@@ -346,7 +384,7 @@ function stats(t){
   for(const x of t){peak=Math.max(peak,x.equity);dd=Math.max(dd,1-x.equity/peak);run=x.r<-.1?run+1:0;streak=Math.max(streak,run);x.pnl>0?win+=x.pnl:loss-=x.pnl}
   return {n:t.length,exp:t.length?t.reduce((a,x)=>a+x.r,0)/t.length:0,pf:loss?win/loss:0,dd,streak};
 }
-async function backtest(fn=engine,base=P){
+async function backtest(){
   const out=$('runout'),btn=$('run');
   btn.disabled=true;$('runstats').innerHTML=$('runlog').innerHTML='';
   try{
@@ -355,15 +393,11 @@ async function backtest(fn=engine,base=P){
     const asian={};for(const x of all)if(x.hr<7)asian[x.day]=(asian[x.day]||0)+1;
     const days=Object.keys(asian).filter(d=>asian[d]>=24).sort().slice(-20),c=all.filter(x=>x.day>=days[0]);
     out.textContent='Testing...';await new Promise(r=>setTimeout(r,30));
-    const since=all.find(x=>x.day===days[0]).u,run=(p,k=1)=>fn(all,[],p,k).filter(x=>x.u>=since),t=run(base),s=stats(t),st=stats(run(base,3));
-    const cut=c[Math.floor(c.length*.7)].u,avg=a=>a.length?a.reduce((q,x)=>q+x.r,0)/a.length:0,old=t.filter(x=>x.u<cut),late=t.filter(x=>x.u>=cut);
-    const near=[];for(const k in base)for(const m of [.8,1.2])near.push(stats(run({...base,[k]:base[k]*m})).exp);
-    const checks={'Trades 200 or more':s.n>=200,'Average 0.10R or more':s.exp>=.1,'Older and newest parts both positive':avg(old)>0&&avg(late)>0,'Profit factor 1.2 or more':s.pf>=1.2,'Max drawdown 15% or less':s.dd<=.15,'Losing streak 12 or less':s.streak<=12,'Still positive with 3x costs':st.exp>0,'Positive with settings 20% up or down':near.every(v=>v>0)};
-    const compare='';
-    const go=Object.values(checks).every(Boolean),day=u=>new Date(u).toISOString().slice(0,10),when=u=>new Date(u+8*36e5).toISOString().replace('T',' ').slice(0,16);
-    out.textContent=`XAU/USD 15min, ${day(c[0].u)} to ${day(c.at(-1).u)}, 1% risk. Last 20 trading days.`;
-    $('runstats').innerHTML=[['Trades',s.n],['Real setups',t.filter(x=>!x.forced).length+' / '+t.filter(x=>!x.forced).reduce((a,x)=>a+x.r,0).toFixed(1)+'R'],['Forced trades',t.filter(x=>x.forced).length+' / '+t.filter(x=>x.forced).reduce((a,x)=>a+x.r,0).toFixed(1)+'R'],['Breakeven exits',t.filter(x=>Math.abs(x.r)<=.1).length],['Best trade',s.n?Math.max(...t.map(x=>x.r)).toFixed(1)+'R':'-'],['Win rate',s.n?Math.round(t.filter(x=>x.pnl>0).length/s.n*100)+'%':'-'],['Average',s.exp.toFixed(2)+'R'],['Total',(s.exp*s.n).toFixed(1)+'R'],['Worst losing streak',s.streak],['Max drawdown',(s.dd*100).toFixed(1)+'%'],['Profit factor',s.pf.toFixed(2)],['Average hold',s.n?(t.reduce((a,x)=>a+x.end-x.u,0)/s.n/36e5).toFixed(1)+' h':'-']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('');
-    $('runlog').innerHTML=`<div class="news"><b>Last 20 trading days</b><br>Too few trades to judge whether the method works.</div>`+t.slice(-20).reverse().map(x=>`<div class="news"><b style="float:right;color:${col(x.pnl)}">${x.pnl>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b>${x.side>0?'BUY':'SELL'}${x.forced?' (forced)':''}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('');
+    const since=all.find(x=>x.day===days[0]).u,signals=scanAll(all),when=u=>new Date(u+8*36e5).toISOString().replace('T',' ').slice(0,16);
+    const res=METHODS.map(method=>[method,engine(all,[],{signals,method},1).filter(x=>x.u>=since)]);
+    out.textContent='Last 20 trading days, 1% risk, each method on its own. Too few trades to judge.';
+    $('runstats').innerHTML=res.map(([m,t])=>`<div>${m}<b style="color:${col(stats(t).exp)}">${t.reduce((a,x)=>a+x.r,0).toFixed(1)}R</b>${t.length} trades, ${t.filter(x=>x.r>.1).length} wins</div>`).join('');
+    $('runlog').innerHTML=res.flatMap(r=>r[1]).sort((a,b)=>b.u-a.u).slice(0,20).map(x=>`<div class="news"><b style="float:right;color:${Math.abs(x.r)<=.1?'#9a9a9a':col(x.r)}">${Math.abs(x.r)<=.1?'BE':x.r>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b style="color:var(--gold)">${x.method}</b> <b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('');
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
