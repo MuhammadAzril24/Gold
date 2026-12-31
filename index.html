@@ -26,6 +26,11 @@ nav{top:14px;bottom:14px;left:14px;right:auto;width:200px;flex-direction:column;
 nav a{flex:none;font-size:14px;text-align:left;padding:12px}nav b{display:block;font-size:20px;padding:8px 12px 16px}
 main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{grid-template-columns:repeat(4,1fr)}}
 .news{background:#0005;border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}.news summary{cursor:pointer}
+#wrap{position:relative;touch-action:pan-y;cursor:crosshair}
+#wrap i,#wrap b{position:absolute;pointer-events:none}
+#vline{top:0;bottom:0;border-left:1px dashed #fff9}#hline{left:0;right:0;border-top:1px dashed #fff9}
+#wrap b{background:var(--gold);color:#241a02;font-size:11px;padding:2px 6px;border-radius:6px;white-space:nowrap}
+#tlabel{bottom:0;transform:translateX(-50%)}#plabel{right:0;transform:translateY(-50%)}
 </style></head><body>
 <div id="login"><section><h2>Sign in to Gold Desk</h2><form id="form">
 <input id="user" name="username" autocomplete="username" placeholder="Your name" aria-label="Name" required>
@@ -37,7 +42,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <div data-page="dash">
 <section><label hidden>Pair<select id="pair"></select></label></section>
 <section><div class="dim">Balance</div><div class="row" style="align-items:center"><div class="big" id="balance"></div><b id="daily"></b></div><div class="dim">Starting balance plus journal results. Not linked to MT5.</div></section>
-<section><h2 id="price">XAU/USD</h2><div class="dim" id="status"></div><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg></section>
+<section><h2 id="price">XAU/USD</h2><div class="dim" id="status"></div><div id="wrap"><svg id="chart" viewBox="0 0 600 300" preserveAspectRatio="none" role="img" aria-label="Gold price chart"></svg><i id="vline" hidden></i><i id="hline" hidden></i><b id="tlabel" hidden></b><b id="plabel" hidden></b></div></section>
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium</p><p class="dim">Forecast vs previous: <span style="color:var(--up)">green</span> is better for the US dollar (often bearish for gold), <span style="color:var(--down)">red</span> is worse (often bullish for gold).</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
@@ -237,9 +242,24 @@ function showHistory(){
   $('history').innerHTML=load('signals8',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res===undefined?'#9a9a9a':col(g.res)}">${g.res===undefined?'OPEN':g.res+'R'}</b><b style="color:var(--gold)">${g.method}</b> (${g.setup||""}) <b>${g.sell?'SELL':'BUY'}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, stop ${g.stop.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
+let chartView=null;
+const cross=on=>['vline','hline','tlabel','plabel'].forEach(k=>$(k).hidden=!on);
+function hover(ev){
+  if(!chartView||!$('chart').innerHTML)return cross(false);
+  const r=$('chart').getBoundingClientRect(),{v,lo,hi}=chartView;
+  const px=Math.min(Math.max(ev.clientX-r.left,0),r.width-1),py=Math.min(Math.max(ev.clientY-r.top,0),r.height);
+  const i=Math.floor(px/r.width*v.length),x=(i+.5)*r.width/v.length; // snap to the candle
+  const price=lo+(295-py/r.height*300)/290*(hi-lo||1);
+  cross(true);
+  $('vline').style.left=x+'px';$('hline').style.top=py+'px';$('plabel').style.top=py+'px';
+  $('tlabel').style.left=Math.min(Math.max(x,40),r.width-40)+'px';
+  $('tlabel').textContent=v[i].t.slice(5,16);$('plabel').textContent=f(price);
+}
+$('wrap').onpointermove=$('wrap').onpointerdown=hover;
+$('wrap').onpointerleave=()=>cross(false);
 function draw(){
   const v=candles.slice(-$('count').value);if(!v.length)return;
-  const zp=zoneNow?[zoneNow.a,zoneNow.b]:[],lo=Math.min(...v.map(x=>x.l),...zp),hi=Math.max(...v.map(x=>x.h),...zp),y=p=>295-(p-lo)/(hi-lo||1)*290,w=600/v.length;
+  const zp=zoneNow?[zoneNow.a,zoneNow.b]:[],lo=Math.min(...v.map(x=>x.l),...zp),hi=Math.max(...v.map(x=>x.h),...zp),y=p=>295-(p-lo)/(hi-lo||1)*290,w=600/v.length;chartView={v,lo,hi};
   $('chart').innerHTML=$('type').value==='line'
    ?`<polyline fill="none" stroke="var(--gold)" stroke-width="2" points="${v.map((x,i)=>(i+.5)*w+','+y(x.c)).join(' ')}"/>`
    :v.map((x,i)=>{const k=x.c>=x.o?'var(--up)':'var(--down)',m=(i+.5)*w;return `<path stroke="${k}" d="M${m} ${y(x.h)}V${y(x.l)}"/><rect fill="${k}" x="${m-w*.35}" width="${w*.7}" y="${y(Math.max(x.o,x.c))}" height="${Math.max(1,Math.abs(y(x.o)-y(x.c)))}"/>`}).join('');
