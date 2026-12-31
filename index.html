@@ -434,7 +434,12 @@ async function backtest(){
     const res=METHODS.map(method=>[method,engine(all,[],{signals,method},1).filter(x=>x.u>=since)]);
     out.textContent='Last 20 trading days, 1% risk, each method on its own. Too few trades to judge.';
     $('runstats').innerHTML=res.map(([m,t])=>`<div>${m}<b style="color:${col(stats(t).exp)}">${t.reduce((a,x)=>a+x.r,0).toFixed(1)}R</b>${t.length} trades, ${t.filter(x=>x.r>.1).length} wins</div>`).join('');
-    $('runlog').innerHTML=res.flatMap(r=>r[1]).sort((a,b)=>b.u-a.u).slice(0,20).map(x=>`<div class="news"><b style="float:right;color:${Math.abs(x.r)<=.1?'#9a9a9a':col(x.r)}">${Math.abs(x.r)<=.1?'BE':x.r>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b style="color:var(--gold)">${x.method}</b> <b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('');
+    const trades=res.flatMap(r=>r[1]).sort((a,b)=>b.u-a.u),show=name=>{
+      const list=(name==='All'?trades:trades.filter(x=>x.method===name)).slice(0,50);
+      $('runlog').innerHTML='<div class="row" style="margin-top:10px">'+['All',...METHODS].map(m=>`<button data-m="${m}" style="${m===name?'':'background:#0006;color:#fbf6e8'}">${m}</button>`).join('')+`</div><p class="dim">Showing ${list.length} trades</p>`+(list.map(x=>`<div class="news"><b style="float:right;color:${Math.abs(x.r)<=.1?'#9a9a9a':col(x.r)}">${Math.abs(x.r)<=.1?'BE':x.r>0?'WIN':'LOSS'} ${x.r.toFixed(2)}R</b><b style="color:var(--gold)">${x.method}</b> <b>${x.side>0?'BUY':'SELL'}</b><div class="dim">${when(x.u)}</div>Entry ${x.entry.toFixed(2)}, SL ${x.sl.toFixed(2)}, exit ${x.exit.toFixed(2)}</div>`).join('')||'<p>No trades for this method.</p>');
+    };
+    $('runlog').onclick=ev=>{const m=ev.target.dataset.m;if(m)show(m)};
+    show('All');
   }catch(err){out.textContent='Backtest failed: '+err.message}
   btn.disabled=false;
 }
