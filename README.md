@@ -14,12 +14,11 @@ A trading dashboard for gold, Bitcoin and major forex pairs, with an optional MT
 
 ## Signal methods (XAUUSD M15)
 
-- **Quasimodo:** return to the left shoulder and reject.
-- **SMC:** order block retest with the 50-candle trend.
-- **ICT:** strong structure shift, then a 62-79% retrace in the London or New York kill zone.
-- **Sweep + FVG:** 20-candle sweep, fair value gap, retest.
+- **Technical Analysis:** EMA pullback, breakout, RSI, MACD.
+- **Price Action:** Quasimodo, wick rejection.
+- **SMC / Liquidity:** order block, ICT, sweep + FVG.
 
-Stop steps up 1R at a time. These are simplified rules, **not proven profitable**. You decide whether to enter.
+Simplified rules, **not proven profitable**. Stop steps up 1R at a time.
 
 ## Setup
 

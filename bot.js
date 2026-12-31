@@ -22,7 +22,7 @@ const bot = `
   const trades = fs.existsSync('trades.json') ? JSON.parse(fs.readFileSync('trades.json')) : [];
   await news();
   const e = (await get('15min')).slice(0, -1), U = t => ms(t) - 8 * 36e5;
-  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') await notify('Gold Desk bot is working (Quasimodo, SMC, ICT, Sweep + FVG). XAUUSD ' + e.at(-1).c.toFixed(2));
+  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') await notify('Gold Desk bot is working (3 methods). XAUUSD ' + e.at(-1).c.toFixed(2));
   for (const t of trades.filter(t => t.v === 4 && t.res === undefined)) {
     const before = t.stop;
     resolve(t, e);
@@ -32,11 +32,11 @@ const bot = `
   for (const g of evaluate(null, null, null, null, e, true)) {
     if (Date.now() - (U(g.t) + 9e5) > 30 * 6e4 || trades.some(t => t.id === g.id)) continue;
     trades.push({ ...g, v: 4 });
-    await notify(g.method.toUpperCase() + '\\n' + (g.sell ? 'SELL' : 'BUY') + ' XAUUSD about ' + g.entry.toFixed(2) + '\\nSL ' + g.sl.toFixed(2) + '\\nStop moves in 1R steps. Close by 5am Malaysia time (4am in UK summer)');
+    await notify(g.method.toUpperCase() + ' (' + g.setup + ')\\n' + (g.sell ? 'SELL' : 'BUY') + ' XAUUSD about ' + g.entry.toFixed(2) + '\\nSL ' + g.sl.toFixed(2) + '\\nStop moves in 1R steps. Close by 5am Malaysia time (4am in UK summer)');
   }
   fs.writeFileSync('trades.json', JSON.stringify(trades, null, 1));
   fs.writeFileSync('trades.md', '# Paper signals\\n\\n| Time | Method | Side | Entry | SL | Result |\\n|---|---|---|---|---|---|\\n' +
-    trades.filter(t => t.v === 4).map(t => '| ' + [t.t.slice(0, 16), t.method, t.sell ? 'Sell' : 'Buy', t.entry.toFixed(2), t.sl.toFixed(2), t.res === undefined ? 'open' : t.res + 'R'].join(' | ') + ' |').join('\\n') + '\\n');
+    trades.filter(t => t.v === 4).map(t => '| ' + [t.t.slice(0, 16), t.method + ' (' + t.setup + ')', t.sell ? 'Sell' : 'Buy', t.entry.toFixed(2), t.sl.toFixed(2), t.res === undefined ? 'open' : t.res + 'R'].join(' | ') + ' |').join('\\n') + '\\n');
   process.exit(0);
 })().catch(err => { console.error(err.message); process.exit(1) });`;
 eval(src + bot);

@@ -41,7 +41,7 @@ main{margin-left:228px;max-width:1000px;padding:14px}svg{height:380px}.cards{gri
 <section><h2 id="verdict">Waiting for data</h2><ul id="list"></ul><div class="cards" id="plan"></div></section></div>
 <div data-page="news"><section><h2>USD news</h2><p class="dim"><span style="color:#ff4d42">●</span> High <span style="color:#ff9f2e">●</span> Medium</p><p class="dim">Forecast vs previous: <span style="color:var(--up)">green</span> is better for the US dollar (often bearish for gold), <span style="color:var(--down)">red</span> is worse (often bullish for gold).</p><p class="dim">AI estimates when available, otherwise a simple forecast vs previous rule. Neither is reliable enough to trade on alone.</p><div id="news"></div></section></div>
 <div data-page="signals"><section><h2>Signal history</h2><p class="dim">Latest 20 signals.</p><p class="dim">Times are the signal candle in Malaysia time. Results are estimated from candles, without spread.</p><div id="history"></div></section></div>
-<div data-page="test"><section><h2>Backtest</h2><p class="dim">Quasimodo, SMC, ICT and Sweep + FVG on past gold candles. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test all methods</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
+<div data-page="test"><section><h2>Backtest</h2><p class="dim">Technical Analysis, Price Action and SMC / Liquidity on past gold candles. News days are not filtered out.</p><label>Spread (pips)<input id="spread" type="number" value="2.5" min="0" step="0.1"></label><div class="row"><button id="run">Test all methods</button></div><p id="runout"></p><div class="cards" id="runstats"></div><div id="runlog"></div></section></div>
 <div data-page="pnl"><section><div class="row" style="justify-content:space-between"><button id="prev" aria-label="Previous month">‹</button><h2 id="month"></h2><button id="next" aria-label="Next month">›</button></div><div id="cal"></div><p id="mtotal"></p></section></div>
 <div data-page="journal"><section><h2>Add a trade</h2><div class="row"><input id="date" type="date" aria-label="Date"><input id="pl" type="number" placeholder="Result (USC)" aria-label="Result in USD"><button id="add">Add</button></div><p id="stats"></p><ul id="log"></ul></section></div>
 <div data-page="set"><section><h2>Chart</h2><label hidden>Entry timeframe<select id="etf"><option>15min</option></select></label><label>Type<select id="type"><option value="candle">Candles</option><option value="line">Line</option></select></label>
@@ -139,13 +139,30 @@ function sweepEdge(c,i,side,ob){
   return Math.min(edge,block)*side; // never inside the order block
 }
 // every method on closed M15 candles; each signal = {i, side, method, sl}
-const METHODS=['Quasimodo','SMC','ICT','Sweep + FVG'];
+const METHODS=['Technical Analysis','Price Action','SMC / Liquidity'];
+const GROUP={'EMA pullback':0,'Breakout':0,'RSI':0,'MACD':0,'Quasimodo':1,'Wick rejection':1,'Order block':2,'ICT':2,'Sweep + FVG':2};
 function scanAll(c){
   const out=[],sw=[];let qm=null,sweep=null,gap=null,ote=null;
-  const add=(i,side,method,anchor)=>{const sl=anchor-side*.1*atrAt(c,i,14);if((c[i].c-sl)*side>0)out.push({i,side,method,sl})};
-  for(const {i,side,ob} of smc(c).signals)if(i>=20)add(i,side,'SMC',sweepEdge(c,i,side,ob));
-  for(let i=20;i<c.length;i++){
-    const x=c[i],atr=atrAt(c,i,14),j=i-3,w=c.slice(j-3,i+1);
+  const add=(i,side,setup,anchor)=>{const method=METHODS[GROUP[setup]];const sl=anchor-side*.1*atrAt(c,i,14);if((c[i].c-sl)*side>0)out.push({i,side,method,setup,sl})};
+  for(const {i,side,ob} of smc(c).signals)if(i>=20)add(i,side,'Order block',sweepEdge(c,i,side,ob));
+  let e20=c[0]?.c,e50=e20,e12=e20,e26=e20,sig=0,gain=0,loss=0,rsi=50,macd=0;
+  for(let i=1;i<c.length;i++){
+    const x=c[i],q=c[i-1],was={rsi,diff:macd-sig},ch=x.c-q.c,k=(v,n)=>v+(x.c-v)*2/(n+1);
+    e20=k(e20,20);e50=k(e50,50);e12=k(e12,12);e26=k(e26,26);macd=e12-e26;sig+=(macd-sig)*.2;
+    gain+=(Math.max(ch,0)-gain)/14;loss+=(Math.max(-ch,0)-loss)/14;rsi=100-100/(1+gain/(loss||1e-9));
+    if(i<50)continue;
+    const ten=c.slice(i-9,i+1),low=Math.min(...ten.map(y=>y.l)),high=Math.max(...ten.map(y=>y.h)),past=c.slice(i-40,i);
+    const trend=e20>e50?1:-1,body=(x.c-x.o)*trend,far=trend>0?low:high;
+    // classic technical analysis
+    if((trend>0?x.l<=e20&&q.l>e20:x.h>=e20&&q.h<e20)&&(x.c-e20)*trend>0&&body>0)add(i,trend,'EMA pullback',far);
+    const top=Math.max(...past.map(y=>y.h)),bot=Math.min(...past.map(y=>y.l));
+    if(x.c>top&&q.c<=top)add(i,1,'Breakout',low);else if(x.c<bot&&q.c>=bot)add(i,-1,'Breakout',high);
+    if(was.rsi<30&&rsi>=30)add(i,1,'RSI',low);else if(was.rsi>70&&rsi<=70)add(i,-1,'RSI',high);
+    if(was.diff<=0&&macd>sig&&macd<0)add(i,1,'MACD',low);else if(was.diff>=0&&macd<sig&&macd>0)add(i,-1,'MACD',high);
+    // price action: long wick against the trend
+    const wick=trend>0?Math.min(x.o,x.c)-x.l:x.h-Math.max(x.o,x.c);
+    if(body>0&&wick>=(x.h-x.l)*.6&&(trend>0?x.l<=low:x.h>=high))add(i,trend,'Wick rejection',trend>0?x.l:x.h);
+    const atr=atrAt(c,i,14),j=i-3,w=c.slice(j-3,i+1);
     for(const [type,v,hit] of [['H',c[j].h,w.every(y=>y.h<=c[j].h)],['L',c[j].l,w.every(y=>y.l>=c[j].l)]]){
       if(!hit)continue;
       const p=sw.at(-1);
@@ -196,7 +213,7 @@ function evaluate(w,d,h4,h1,e,quiet){
   zoneNow=null;
   const found=[];
   for(const s of scanAll(e).filter(s=>s.i>=e.length-4)){ // last hour
-    const x=e[s.i],g={id:s.method+'|'+x.t,method:s.method,t:x.t,sell:s.side<0,entry:x.c,sl:s.sl,stop:s.sl,best:x.c,last:x.t};
+    const x=e[s.i],g={id:s.setup+'|'+x.t,method:s.method,setup:s.setup,t:x.t,sell:s.side<0,entry:x.c,sl:s.sl,stop:s.sl,best:x.c,last:x.t};
     resolve(g,e);
     if(g.res===undefined)found.push(g);
   }
@@ -205,19 +222,19 @@ function evaluate(w,d,h4,h1,e,quiet){
   $('verdict').textContent=found.length?`${found.length} active signal${found.length>1?'s':''}`:'No signal right now';
   $('verdict').style.color='';
   $('plan').innerHTML='';
-  $('list').innerHTML=(news?'<p style="color:var(--down)">Red news within 30 minutes.</p>':'')+found.reverse().map(g=>{
+  $('list').innerHTML=(news?'<p style="color:var(--down)">Red news within 30 minutes.</p>':'')+found.reverse().slice(0,8).map(g=>{
     const side=g.sell?-1:1,risk=(g.entry-g.sl)*side,lot=Math.floor(balance()*$('risk').value/100/(risk*$('val').value)*100+1e-9)/100;
-    return `<div class="news"><div style="font-size:22px;font-weight:700;color:var(--gold)">${g.method}</div><b style="font-size:18px;color:${col(side)}">${g.sell?'SELL':'BUY'} XAU/USD</b><div class="dim">${g.t.slice(0,16)}</div><div class="cards">${[['Entry',g.entry.toFixed(2)],['Stop loss',g.stop.toFixed(2)],['Move to entry at',(g.entry+side*risk).toFixed(2)],['Lot',lot>=.01?lot.toFixed(2):'Below 0.01']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('')}</div></div>`}).join('')||'<p class="dim">Watching Quasimodo, SMC, ICT and Sweep + FVG.</p>';
+    return `<div class="news"><div style="font-size:22px;font-weight:700;color:var(--gold)">${g.method}</div><div>${g.setup}</div><b style="font-size:18px;color:${col(side)}">${g.sell?'SELL':'BUY'} XAU/USD</b><div class="dim">${g.t.slice(0,16)}</div><div class="cards">${[['Entry',g.entry.toFixed(2)],['Stop loss',g.stop.toFixed(2)],['Move to entry at',(g.entry+side*risk).toFixed(2)],['Lot',lot>=.01?lot.toFixed(2):'Below 0.01']].map(([a,v])=>`<div>${a}<b>${v}</b></div>`).join('')}</div></div>`}).join('')||'<p class="dim">Watching Technical Analysis, Price Action and SMC / Liquidity.</p>';
   return found;
 }
 function track(tf,found){
-  const h=load('signals7',[]),c=(cache['XAU/USD'+tf]?.c||[]).slice(0,-1);
+  const h=load('signals8',[]),c=(cache['XAU/USD'+tf]?.c||[]).slice(0,-1);
   for(const g of found||[])if(!h.some(o=>o.id===g.id))h.push(g);
   for(const o of h)if(o.res===undefined)resolve(o,c);
-  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals7',h.slice(0,30));showHistory();
+  h.sort((a,b)=>b.t.localeCompare(a.t));store('signals8',h.slice(0,30));showHistory();
 }
 function showHistory(){
-  $('history').innerHTML=load('signals7',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res===undefined?'#9a9a9a':col(g.res)}">${g.res===undefined?'OPEN':g.res+'R'}</b><b style="color:var(--gold)">${g.method}</b> <b>${g.sell?'SELL':'BUY'}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, stop ${g.stop.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
+  $('history').innerHTML=load('signals8',[]).map(g=>`<div class="news"><b style="float:right;color:${g.res===undefined?'#9a9a9a':col(g.res)}">${g.res===undefined?'OPEN':g.res+'R'}</b><b style="color:var(--gold)">${g.method}</b> (${g.setup||""}) <b>${g.sell?'SELL':'BUY'}</b><div class="dim">${g.t.slice(0,16)}</div>Entry ${g.entry.toFixed(2)}, stop ${g.stop.toFixed(2)}</div>`).join('')||'No signals recorded yet.';
 }
 showHistory();
 function draw(){
